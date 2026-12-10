@@ -324,7 +324,7 @@ function removeUndo(r, key, id, label) {
 }
 function newRoom({ name, dest, start, end, members, tone: tn }) {
   const ms = members.map((n, i) => ({ id: uid(), name: n, color: COLORS[i % COLORS.length], upd: now() }));
-  return { id: uid(), name, dest, tone: tn, start, end, members: ms, places: [], messages: [], expenses: [], checklist: [], journal: [], docs: [], del: {}, createdAt: now(), updatedAt: now(), mapProvider: 'auto' };
+  return { id: uid(), name, dest, tone: tn, start, end, members: ms, places: [], messages: [], expenses: [], checklist: [], journal: [], docs: [], flights: [], del: {}, createdAt: now(), updatedAt: now(), mapProvider: 'auto' };
 }
 function demoRoom() {
   const start = isoDate(addDays(isoDate(new Date()), 7));
@@ -648,7 +648,7 @@ function mergeRoom(a, b) {
   const del = { ...(a.del || {}), ...(b.del || {}) };
   const out = { ...((b.updatedAt || 0) > (a.updatedAt || 0) ? b : a), del };
   const photos = {}; (a.journal || []).forEach((j) => (photos[j.id] = j.photos));
-  for (const k of ['members', 'places', 'messages', 'expenses', 'checklist', 'journal', 'docs', 'dateOpts', 'destOpts']) {
+  for (const k of ['members', 'places', 'messages', 'expenses', 'checklist', 'journal', 'docs', 'flights', 'dateOpts', 'destOpts']) {
     const m = new Map();
     [...(a[k] || []), ...(b[k] || [])].forEach((x) => { const c = m.get(x.id); if (!c || (x.upd || x.at || 0) >= (c.upd || c.at || 0)) m.set(x.id, x); });
     out[k] = [...m.values()].filter((x) => !del[x.id]);
@@ -668,7 +668,7 @@ function cleanVal(v, k) {
   if (v && typeof v === 'object') { const o = {}; for (const [kk, vv] of Object.entries(v)) if (!/^__|^constructor$|^prototype$/.test(kk)) o[cleanVal(kk, 'key')] = cleanVal(vv, kk); return o; }
   return typeof v === 'boolean' || v === null ? v : null;
 }
-const cleanRoom = (r) => { const o = cleanVal(r, 'room'); ['members', 'places', 'messages', 'expenses', 'checklist', 'journal', 'docs', 'dateOpts', 'destOpts'].forEach((k) => { o[k] = (Array.isArray(o[k]) ? o[k] : []).filter((x) => x && typeof x.id === 'string' && x.id); }); return o; };
+const cleanRoom = (r) => { const o = cleanVal(r, 'room'); ['members', 'places', 'messages', 'expenses', 'checklist', 'journal', 'docs', 'flights', 'dateOpts', 'destOpts'].forEach((k) => { o[k] = (Array.isArray(o[k]) ? o[k] : []).filter((x) => x && typeof x.id === 'string' && x.id); }); return o; };
 async function checkJoin() {
   const sm = location.hash.match(/^#s=([a-z0-9]{6,24})\.([A-Za-z0-9_-]{20,64})$/);
   if (sm) {
@@ -742,7 +742,7 @@ function render() {
     if (rt.id === 'demo') { S.rooms.demo = demoRoom(); S.me.demo = S.rooms.demo.members[0].id; save(); } else return go('#/');
   }
   const r = rt.page === 'room' ? S.rooms[rt.id] : null;
-  if (r) { r.docs ||= []; S.seen ||= {}; if (S.seen[r.id] == null) S.seen[r.id] = r.messages.at(-1)?.at || 0; }
+  if (r) { r.docs ||= []; r.flights ||= []; S.seen ||= {}; if (S.seen[r.id] == null) S.seen[r.id] = r.messages.at(-1)?.at || 0; }
   document.title = r ? `${rt.tab !== 'chat' && unread(r) ? `(${unread(r)}) ` : ''}${r.name} · 모아여행` : '모아여행 · 함께 모아 만드는 우리 여행';
   const y = scrollY, ae = document.activeElement, keep = ae?.matches?.('.sheet-add input,.sheet-add select') ? `.sheet-add [name="${ae.name}"]` : ae?.dataset?.cell !== undefined ? `[data-cell][data-id="${ae.dataset.id}"][data-f="${ae.dataset.f}"]` : null;
   const sx = $('.sheet-wrap')?.scrollLeft;
@@ -1482,6 +1482,7 @@ function planTab(r) {
       <button class="chip ${!cur ? 'on' : ''}" data-act="plan-day" data-d="0">전체</button>
       ${Array.from({ length: days }, (_, i) => `<button class="chip ${picked.includes(i + 1) ? 'on' : ''}" aria-pressed="${picked.includes(i + 1)}" data-act="plan-day" data-d="${i + 1}"><span class="dot" style="--c:${COLORS[i % COLORS.length]}"></span>${i + 1}일차</button>`).join('')}
     </div>
+    <button class="btn sm pb-ic" data-act="add-flt" title="항공편 추가" aria-label="항공편 추가">${I('plane', 15, 2)}<span class="pb-t">항공편</span></button>
     <button class="btn sm pb-ic pend-btn ${pending.length ? 'has' : ''}" data-act="pending" title="날짜 미정 장소" aria-label="날짜 미정 장소 ${pending.length}곳">${I('pin', 15)}<span class="pb-t">미정</span>${pending.length ? `<b class="pb-n">${pending.length > 99 ? '99+' : pending.length}</b>` : ''}</button>
     <button class="btn sm pb-ic ${showMap ? '' : 'pri'}" data-act="map-toggle" aria-pressed="${showMap}" title="${showMap ? '지도 숨기기' : '지도 보이기'}" aria-label="${showMap ? '지도 끄기' : '지도 켜기'}">${I('map', 15)}<span class="pb-t">${showMap ? '지도 끄기' : '지도 켜기'}</span></button>
   </div>
@@ -1495,6 +1496,7 @@ function planTab(r) {
       <div class="day-head"><span class="day-pick"><span class="day-no" style="color:${col}">${d}일차</span><span class="day-date">${dayLabel(r, d)}</span>${md ? `<span class="tag accent" style="font-size:11px">${I('map', 11)} 지도에 표시 중</span>` : ''}</span><span class="sp"></span>
         <button class="day-spent ${daySpent(r, d) ? '' : 'zero'}" data-act="add-exp" data-d="${d}" title="${d}일차 지출 추가">${I('wallet', 14)}${daySpent(r, d) ? won(daySpent(r, d)) : '지출'}<span class="plus">＋</span></button>
         ${items.length > 1 ? `<a class="btn ghost sm" href="${esc(routeUrl(r, items))}" target="_blank" rel="noopener" title="${PNAME[provider(r)]} 경로">${I('route', 16)}<span class="bt">경로</span></a>` : ''}</div>
+      ${dayFlights(r, d).length ? `<div class="flts">${dayFlights(r, d).map(fltChip).join('')}</div>` : ''}
       ${items.length ? `<ol class="stops">${items.map((p, j) => `<li class="stop ${p.visited ? 'visited' : ''} ${ui.sel === p.id ? 'sel' : ''}" data-pid="${p.id}" ${lock ? '' : `draggable="true" data-drag="${p.id}"`} style="--c:${col}">
         <span class="stop-no">${j + 1}</span>
         <div class="grow"><button type="button" class="stop-name" data-act="place-detail" data-id="${p.id}" title="${esc(p.name)}">${catIc(cat(p.cat))}<span class="stop-t">${esc(p.name)}</span>${p.lat ? '' : '<span class="faint" style="font-size:11px;font-weight:500">위치 없음</span>'}</button>
@@ -1723,6 +1725,47 @@ function fxModal(r, k) {
     b.disabled = false;
   });
   $('[data-del]', f)?.addEventListener('click', () => { const fx = { ...(r.fx || {}) }; delete fx[f.cur.value]; r.fx = fx; closeModal(); touch(r); render(); });
+}
+// ───── 항공편: 편명·공항·시간을 넣으면 일정과 엑셀에 보여요 ─────
+const AIRLINES = { KE: '대한항공', OZ: '아시아나항공', '7C': '제주항공', LJ: '진에어', TW: '티웨이항공', BX: '에어부산', ZE: '이스타항공', RS: '에어서울', RF: '에어로케이', YP: '에어프레미아', '4V': '플라이강원', JL: '일본항공', NH: '전일본공수', MM: '피치항공', GK: '젯스타 재팬', BC: '스카이마크', CX: '캐세이퍼시픽', CI: '중화항공', BR: '에바항공', SQ: '싱가포르항공', VN: '베트남항공', VJ: '비엣젯', TG: '타이항공', PR: '필리핀항공', '5J': '세부퍼시픽', MU: '중국동방항공', CA: '중국국제항공', CZ: '중국남방항공', UA: '유나이티드항공', DL: '델타항공', AA: '아메리칸항공', AF: '에어프랑스', KL: 'KLM', LH: '루프트한자', BA: '영국항공', EK: '에미레이트항공', QR: '카타르항공' };
+const fltNo = (v) => String(v || '').toUpperCase().replace(/\s+/g, '').slice(0, 10);
+const airlineOf = (no) => AIRLINES[fltNo(no).slice(0, 2)] || '';
+const dayFlights = (r, d) => (r.flights || []).filter((f) => f.day === d).sort((a, b) => String(a.dep || '').localeCompare(String(b.dep || '')));
+const fltTitle = (f) => [f.from, f.to].filter(Boolean).join(' → ') || f.no || '항공편';
+function fltChip(f) {
+  return `<button type="button" class="flt" data-act="edit-flt" data-id="${f.id}" title="항공편 수정">${I('plane', 15, 2)}<b>${esc(f.no || '편명 없음')}</b><span class="flt-r">${esc(fltTitle(f))}</span>${f.dep ? `<span class="flt-t">${esc(f.dep)}${f.arr ? `~${esc(f.arr)}` : ''}</span>` : ''}</button>`;
+}
+function flightModal(r, f, pre = {}) {
+  const isNew = !f, n = dayCount(r);
+  f = f || { no: '', airline: '', from: '', to: '', dep: '', arr: '', day: pre.day || 1, memo: '' };
+  const form = openModal({
+    title: isNew ? '항공편 추가' : '항공편 수정',
+    body: `<div class="row" style="gap:8px;align-items:flex-end">
+        <label class="field grow"><span>편명</span><input type="text" name="no" value="${esc(f.no)}" placeholder="예: KE1234" maxlength="10" autocapitalize="characters" autocomplete="off" required></label>
+        <label class="field grow"><span>항공사 <small>· 편명으로 자동</small></span><input type="text" name="airline" value="${esc(f.airline)}" placeholder="예: 대한항공" maxlength="20"></label></div>
+      <div class="row" style="gap:8px">
+        <label class="field grow"><span>출발</span><input type="text" name="from" value="${esc(f.from)}" placeholder="예: 인천" maxlength="20"></label>
+        <label class="field grow"><span>도착</span><input type="text" name="to" value="${esc(f.to)}" placeholder="예: 후쿠오카" maxlength="20"></label></div>
+      <div class="row" style="gap:8px">
+        <label class="field grow"><span>출발 시간</span><input type="time" name="dep" value="${esc(f.dep)}"></label>
+        <label class="field grow"><span>도착 시간</span><input type="time" name="arr" value="${esc(f.arr)}"></label></div>
+      <label class="field"><span>언제</span><select name="day">${Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${f.day === i + 1 ? 'selected' : ''}>${i + 1}일차${dl(r, i + 1)}</option>`).join('')}</select></label>
+      <label class="field"><span>메모 <small>· 예약번호, 터미널 등</small></span><input type="text" name="memo" value="${esc(f.memo || '')}" maxlength="60"></label>
+      ${isNew ? '' : `<button type="button" class="btn sm ghost danger" data-x="del" style="align-self:flex-start">${I('trash', 15)}삭제</button>`}`,
+    ok: isNew ? '추가' : '저장',
+    onOk(fm) {
+      const no = fltNo(fm.no.value); if (!no) { toast('편명을 넣어 주세요'); return false; }
+      const v = { no, airline: fm.airline.value.trim() || airlineOf(no), from: fm.from.value.trim(), to: fm.to.value.trim(), dep: fm.dep.value, arr: fm.arr.value, day: +fm.day.value || 1, memo: fm.memo.value.trim() };
+      const r1 = room() || r; r1.flights ||= [];
+      if (isNew) { const nf = { id: uid(), ...v, by: meId(r1), at: now() }; r1.flights.push(nf); touch(r1, nf); toast(`${no} 항공편을 넣었어요`); }
+      else { const t = r1.flights.find((x) => x.id === f.id); if (t) { Object.assign(t, v); touch(r1, t); } }
+      render();
+    },
+  });
+  const no = form.no, al = form.airline;
+  no.addEventListener('input', () => { const a = airlineOf(no.value); if (a && (!al.value || al.dataset.auto)) { al.value = a; al.dataset.auto = '1'; } });
+  al.addEventListener('input', () => delete al.dataset.auto);
+  form.querySelector('[data-x="del"]')?.addEventListener('click', () => { closeModal(); removeUndo(room() || r, 'flights', f.id, `${f.no} 항공편을`); });
 }
 function expModal(r, e, pre = {}) {
   const isNew = !e;
@@ -1956,10 +1999,16 @@ function overviewSheet(X, r) {
   let row = 2;
   // 교통 서류(항공권 등, 티켓·서류 보관함): 이름은 색 칸, 메모는 줄마다 아래로
   const air = (r.docs || []).filter((x) => (x.kind === 'air' || x.kind === 'move') && x.day >= 1 && x.day <= n);
-  if (air.length) {
+  const fl = (r.flights || []).filter((f) => f.day >= 1 && f.day <= n);
+  if (air.length || fl.length) {
     let h = 0;
     for (let d = 1; d <= n; d++) {
       let y = row;
+      // 항공편: '출발 → 도착'은 색 칸, 그 아래 시간 · 편명 · 항공사
+      dayFlights(r, d).forEach((f) => {
+        put(y++, L + d - 1, fltTitle(f), st(d <= n / 2 || d === 1 ? XC.out : XC.back));
+        [f.dep ? `${f.dep}${f.arr ? ` ~ ${f.arr}` : ''}` : '', f.no, f.airline, f.memo].filter(Boolean).forEach((t) => put(y++, L + d - 1, t));
+      });
       air.filter((x) => x.day === d).forEach((x) => {
         put(y++, L + d - 1, x.title, st(d <= n / 2 || d === 1 ? XC.out : XC.back));
         String(x.note || '').split(/\r?\n/).map((t) => t.trim()).filter(Boolean).slice(0, 4).forEach((t) => put(y++, L + d - 1, t));
@@ -2557,6 +2606,8 @@ document.addEventListener('click', (ev) => {
     'del-entry': () => removeUndo(r, 'journal', el.dataset.id, '기록을'),
     photo: () => openModal({ title: '사진', body: `<img src="${el.src}" style="width:100%;border-radius:12px" alt="여행 사진">` }),
     'cat-mem': () => catEditor(r, member(r, el.dataset.id)),
+    'add-flt': () => flightModal(r, null, { day: ui.planDays[0] || 1 }),
+    'edit-flt': () => { ev.stopPropagation(); flightModal(r, (r.flights || []).find((x) => x.id === el.dataset.id)); },
     'stk-open': () => { ui.stkOpen = !ui.stkOpen; render(); if (ui.stkOpen) { const b = $('.msgs'); if (b) b.scrollTop = b.scrollHeight; } },
     'stk-send': () => {
       const i = +el.dataset.i, st = CAT_STICKERS[i]; if (!st) return;
