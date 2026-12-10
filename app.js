@@ -1727,7 +1727,7 @@ function fxModal(r, k) {
   $('[data-del]', f)?.addEventListener('click', () => { const fx = { ...(r.fx || {}) }; delete fx[f.cur.value]; r.fx = fx; closeModal(); touch(r); render(); });
 }
 // ───── 항공편: 편명·공항·시간을 넣으면 일정과 엑셀에 보여요 ─────
-const AIRLINES = { KE: '대한항공', OZ: '아시아나항공', '7C': '제주항공', LJ: '진에어', TW: '티웨이항공', BX: '에어부산', ZE: '이스타항공', RS: '에어서울', RF: '에어로케이', YP: '에어프레미아', '4V': '플라이강원', JL: '일본항공', NH: '전일본공수', MM: '피치항공', GK: '젯스타 재팬', BC: '스카이마크', CX: '캐세이퍼시픽', CI: '중화항공', BR: '에바항공', SQ: '싱가포르항공', VN: '베트남항공', VJ: '비엣젯', TG: '타이항공', PR: '필리핀항공', '5J': '세부퍼시픽', MU: '중국동방항공', CA: '중국국제항공', CZ: '중국남방항공', UA: '유나이티드항공', DL: '델타항공', AA: '아메리칸항공', AF: '에어프랑스', KL: 'KLM', LH: '루프트한자', BA: '영국항공', EK: '에미레이트항공', QR: '카타르항공' };
+const AIRLINES = { KE: '대한항공', OZ: '아시아나항공', '7C': '제주항공', LJ: '진에어', TW: '트리니티항공', BX: '에어부산', ZE: '이스타항공', RS: '에어서울', RF: '에어로케이', YP: '에어프레미아', '4V': '플라이강원', JL: '일본항공', NH: '전일본공수', MM: '피치항공', GK: '젯스타 재팬', BC: '스카이마크', CX: '캐세이퍼시픽', CI: '중화항공', BR: '에바항공', SQ: '싱가포르항공', VN: '베트남항공', VJ: '비엣젯', TG: '타이항공', PR: '필리핀항공', '5J': '세부퍼시픽', MU: '중국동방항공', CA: '중국국제항공', CZ: '중국남방항공', UA: '유나이티드항공', DL: '델타항공', AA: '아메리칸항공', AF: '에어프랑스', KL: 'KLM', LH: '루프트한자', BA: '영국항공', EK: '에미레이트항공', QR: '카타르항공' };
 const fltNo = (v) => String(v || '').toUpperCase().replace(/\s+/g, '').slice(0, 10);
 const airlineOf = (no) => AIRLINES[fltNo(no).slice(0, 2)] || '';
 const dayFlights = (r, d) => (r.flights || []).filter((f) => f.day === d).sort((a, b) => String(a.dep || '').localeCompare(String(b.dep || '')));
