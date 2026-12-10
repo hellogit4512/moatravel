@@ -1735,12 +1735,66 @@ const fltTitle = (f) => [f.from, f.to].filter(Boolean).join(' → ') || f.no || 
 function fltChip(f) {
   return `<button type="button" class="flt" data-act="edit-flt" data-id="${f.id}" title="항공편 수정">${I('plane', 15, 2)}<b>${esc(f.no || '편명 없음')}</b><span class="flt-r">${esc(fltTitle(f))}</span>${f.dep ? `<span class="flt-t">${esc(f.dep)}${f.arr ? `~${esc(f.arr)}` : ''}</span>` : ''}</button>`;
 }
+// 예약 문자·메일 붙여넣기 → 편명 · 공항 · 날짜 · 시간 찾기 (앱 안에서만 처리, 외부로 보내지 않아요)
+const AIRPORTS = {
+  ICN: '인천', GMP: '김포', PUS: '부산', CJU: '제주', TAE: '대구', CJJ: '청주', KWJ: '광주', MWX: '무안', RSU: '여수', USN: '울산', YNY: '양양',
+  NRT: '도쿄(나리타)', HND: '도쿄(하네다)', KIX: '오사카(간사이)', ITM: '오사카(이타미)', FUK: '후쿠오카', CTS: '삿포로', OKA: '오키나와', NGO: '나고야', KOJ: '가고시마', KMJ: '구마모토', OIT: '오이타', KKJ: '기타큐슈', HIJ: '히로시마', SDJ: '센다이', TAK: '다카마쓰', MYJ: '마쓰야마',
+  PVG: '상하이(푸둥)', SHA: '상하이(훙차오)', PEK: '베이징', PKX: '베이징(다싱)', TAO: '칭다오', HKG: '홍콩', MFM: '마카오', TPE: '타이베이', TSA: '타이베이(쑹산)', KHH: '가오슝',
+  BKK: '방콕', DMK: '방콕(돈므앙)', HKT: '푸껫', CNX: '치앙마이', SGN: '호찌민', HAN: '하노이', DAD: '다낭', CXR: '나트랑', PQC: '푸꾸옥', MNL: '마닐라', CEB: '세부', SIN: '싱가포르', KUL: '쿠알라룸푸르', DPS: '발리', GUM: '괌', SPN: '사이판',
+  LAX: '로스앤젤레스', SFO: '샌프란시스코', JFK: '뉴욕', SEA: '시애틀', HNL: '호놀룰루', CDG: '파리', LHR: '런던', FRA: '프랑크푸르트', FCO: '로마', BCN: '바르셀로나', IST: '이스탄불', DXB: '두바이', SYD: '시드니',
+};
+const CITY_ALIAS = [['인천', 'ICN'], ['김포', 'GMP'], ['김해', 'PUS'], ['부산', 'PUS'], ['제주', 'CJU'], ['나리타', 'NRT'], ['하네다', 'HND'], ['간사이', 'KIX'], ['후쿠오카', 'FUK'], ['삿포로', 'CTS'], ['신치토세', 'CTS'], ['오키나와', 'OKA'], ['나하', 'OKA'], ['나고야', 'NGO'], ['다낭', 'DAD'], ['나트랑', 'CXR'], ['방콕', 'BKK'], ['타이베이', 'TPE'], ['홍콩', 'HKG'], ['싱가포르', 'SIN'], ['세부', 'CEB'], ['괌', 'GUM']];
+function parseFlights(text, r) {
+  const T = String(text || '').replace(/\r/g, '');
+  const up = T.toUpperCase();
+  // 편명: 알려진 항공사 코드 + 숫자 (KE 787, 7C1402, TW-213)
+  const codes = Object.keys(AIRLINES).sort((a, b) => b.length - a.length).map((c) => c.replace(/[^A-Z0-9]/g, '')).join('|');
+  const re = new RegExp(`(?<![A-Z0-9])(${codes})\\s?-?\\s?(\\d{2,4})(?!\\d)`, 'g');
+  const hits = []; let m;
+  while ((m = re.exec(up))) if (!hits.some((h) => h.no === m[1] + m[2])) hits.push({ no: m[1] + m[2], i: m.index });
+  if (!hits.length) return [];
+  const MON = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+  const yr0 = r.start ? +r.start.slice(0, 4) : new Date().getFullYear();
+  const findDate = (t) => {
+    let x = t.match(/(20\d\d)[.\-/년\s]+(\d{1,2})[.\-/월\s]+(\d{1,2})/); if (x) return [+x[1], +x[2], +x[3]];
+    x = t.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/); if (x) return [yr0, +x[1], +x[2]];
+    x = t.match(/(\d{1,2})\s?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\s?(\d{2,4})?/); if (x) return [x[3] ? (+x[3] < 100 ? 2000 + +x[3] : +x[3]) : yr0, MON[x[2]], +x[1]];
+    x = t.match(/(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\s?(\d{1,2})/); if (x) return [yr0, MON[x[1]], +x[2]];
+    x = t.match(/(?<![\d:])(\d{1,2})[./](\d{1,2})(?![\d:])/); if (x && +x[1] <= 12 && +x[2] <= 31) return [yr0, +x[1], +x[2]];
+    return null;
+  };
+  const toDay = (d) => { if (!d || undated(r)) return 0; const iso = `${d[0]}-${pad(d[1])}-${pad(d[2])}`, k = Math.round((new Date(iso) - new Date(r.start)) / 864e5) + 1; return k >= 1 && k <= dayCount(r) ? k : 0; };
+  const findPorts = (t) => {
+    const out = [], seen = new Set(), add = (c, i) => { if (!seen.has(c)) { seen.add(c); out.push([c, i]); } };
+    const ire = /(?<![A-Z])([A-Z]{3})(?![A-Z])/g; let y;
+    while ((y = ire.exec(t.toUpperCase()))) if (AIRPORTS[y[1]]) add(y[1], y.index);
+    CITY_ALIAS.forEach(([n, c]) => { const i = t.indexOf(n); if (i >= 0) add(c, i); });
+    return out.sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+  };
+  const findTimes = (t) => [...t.matchAll(/(?<!\d)([01]?\d|2[0-3])\s?[:시]\s?([0-5]\d)/g)].map((x) => {
+    let h = +x[1]; const after = t.slice(x.index + x[0].length, x.index + x[0].length + 4).toUpperCase(), before = t.slice(Math.max(0, x.index - 4), x.index);
+    if ((/PM|오후/.test(after) || /오후/.test(before)) && h < 12) h += 12;
+    if ((/AM/.test(after) || /오전/.test(before)) && h === 12) h = 0;
+    return `${pad(h)}:${x[2]}`;
+  });
+  let lastDate = null;
+  return hits.map((h, k) => {
+    const chunk = T.slice(h.i, k + 1 < hits.length ? hits[k + 1].i : T.length);
+    const before = T.slice(k ? hits[k - 1].i : 0, h.i);
+    const d = findDate(chunk) || findDate(before.slice(-80)) || lastDate; if (d) lastDate = d;
+    const ports = findPorts(chunk), times = findTimes(chunk.replace(/(20\d\d)[.\-/]\d{1,2}[.\-/]\d{1,2}/g, ' '));
+    return { no: h.no, airline: airlineOf(h.no), from: ports[0] ? AIRPORTS[ports[0]] : '', to: ports[1] ? AIRPORTS[ports[1]] : '', dep: times[0] || '', arr: times[1] || '', day: toDay(d) };
+  });
+}
 function flightModal(r, f, pre = {}) {
   const isNew = !f, n = dayCount(r);
   f = f || { no: '', airline: '', from: '', to: '', dep: '', arr: '', day: pre.day || 1, memo: '' };
   const form = openModal({
     title: isNew ? '항공편 추가' : '항공편 수정',
-    body: `<div class="row" style="gap:8px;align-items:flex-end">
+    body: `${isNew ? `<div class="field flt-paste"><span>예약 문자·메일 붙여넣기 <small>· 편명·공항·시간을 찾아 채워요</small></span>
+        <textarea name="paste" placeholder="예: [대한항공] 12/12(목) KE787 인천(ICN) 07:05 → 후쿠오카(FUK) 08:30" style="min-height:64px"></textarea>
+        <div class="row" style="gap:6px"><button type="button" class="btn sm" data-x="parse">${I('spark', 15)}자동으로 채우기</button><span class="faint flt-found" style="font-size:12.5px"></span></div></div>` : ''}
+      <div class="row" style="gap:8px;align-items:flex-end">
         <label class="field grow"><span>편명</span><input type="text" name="no" value="${esc(f.no)}" placeholder="예: KE1234" maxlength="10" autocapitalize="characters" autocomplete="off" required></label>
         <label class="field grow"><span>항공사 <small>· 편명으로 자동</small></span><input type="text" name="airline" value="${esc(f.airline)}" placeholder="예: 대한항공" maxlength="20"></label></div>
       <div class="row" style="gap:8px">
@@ -1766,6 +1820,20 @@ function flightModal(r, f, pre = {}) {
   no.addEventListener('input', () => { const a = airlineOf(no.value); if (a && (!al.value || al.dataset.auto)) { al.value = a; al.dataset.auto = '1'; } });
   al.addEventListener('input', () => delete al.dataset.auto);
   form.querySelector('[data-x="del"]')?.addEventListener('click', () => { closeModal(); removeUndo(room() || r, 'flights', f.id, `${f.no} 항공편을`); });
+  // 붙여넣기 → 칸 채우기 (여러 편이면 첫 편을 채우고, '모두 추가'로 한 번에)
+  const fill = (g) => { form.no.value = g.no; if (g.airline) { al.value = g.airline; al.dataset.auto = '1'; } ['from', 'to', 'dep', 'arr'].forEach((k) => { if (g[k]) form[k].value = g[k]; }); if (g.day) form.day.value = String(g.day); };
+  form.querySelector('[data-x="parse"]')?.addEventListener('click', () => {
+    const segs = parseFlights(form.paste.value, room() || r), box = form.querySelector('.flt-found');
+    if (!segs.length) { box.textContent = '항공편을 찾지 못했어요. 편명(예: KE787)이 들어 있는지 확인해 주세요.'; return; }
+    fill(segs[0]);
+    const miss = ['from', 'to', 'dep', 'day'].filter((k) => !segs[0][k]).map((k) => ({ from: '출발', to: '도착', dep: '시간', day: '날짜' }[k]));
+    box.innerHTML = `${segs.length > 1 ? `${segs.length}개 찾았어요 (${segs.map((g) => esc(g.no)).join(', ')}) <button type="button" class="btn sm pri" data-x="addall">모두 추가</button>` : `${esc(segs[0].no)}을(를) 채웠어요`}${miss.length ? ` · ${miss.join('·')}은 직접 확인해 주세요` : ''}`;
+    box.querySelector('[data-x="addall"]')?.addEventListener('click', () => {
+      const r1 = room() || r; r1.flights ||= []; const t = now();
+      segs.forEach((g) => { const nf = { id: uid(), ...g, day: g.day || 1, memo: '', by: meId(r1), at: t }; r1.flights.push(nf); touch(r1, nf); });
+      closeModal(); render(); toast(`항공편 ${segs.length}개를 넣었어요`);
+    });
+  });
 }
 function expModal(r, e, pre = {}) {
   const isNew = !e;
