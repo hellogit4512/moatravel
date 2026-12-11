@@ -898,3 +898,9 @@ th:hover .col-rs::after,.col-rs.on::after{background:var(--accent)}
 .fv-body{display:flex;flex-direction:column;gap:10px;max-height:calc(100dvh - 190px);overflow-y:auto}
 .fv-page{width:100%;height:auto;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.12);background:#fff}
 .fv-none{display:flex;flex-direction:column;align-items:center;gap:8px;padding:30px 10px;text-align:center;color:var(--muted)}
+
+.doc-link{justify-content:flex-start;gap:8px;min-width:0}
+.doc-link .faint{color:inherit;opacity:.75;font-weight:500;font-size:12.5px;min-width:0}
+.doc-note a,.fv-body a{color:var(--accent);text-decoration:underline;word-break:break-all}
+.fv-body .ph{aspect-ratio:auto;min-height:160px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.12);background:#fff}
+.fv-body .ph img{height:auto;object-fit:contain}
