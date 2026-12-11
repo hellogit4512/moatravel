@@ -659,7 +659,7 @@ function mergeRoom(a, b) {
   return out;
 }
 // 밖에서 들어온 여행방 데이터 정리: 글 내용 외의 값에서 HTML/CSS를 깰 수 있는 문자를 지워요
-const FREE = new Set(['name', 'title', 'text', 'memo', 'note', 'addr', 'dest']);
+const FREE = new Set(['name', 'title', 'text', 'memo', 'note', 'addr', 'dest', 'url']);
 const PHOTO_OK = /^(p:[a-z0-9]{8,32}|data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$/;
 function cleanVal(v, k) {
   if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
@@ -1920,7 +1920,7 @@ function docsTab(r) {
   return `${vaultSeg(r, 'docs')}<div class="sec"><div><h2>티켓 · 서류</h2><p>항공권, 숙소 예약, 입장권 캡처를 한곳에. ${shared(r) ? '일행 모두가 함께 봐요.' : '함께 보는 여행방으로 열면 일행도 볼 수 있어요.'}</p></div>
     <div class="acts"><button class="btn pri" data-act="add-doc">${I('plus')}올리기</button></div></div>
   ${list.length ? `<div class="docs">${list.map((d) => { const k = dkind(d.kind), w = member(r, d.by); return `<button class="doc" data-act="open-doc" data-id="${d.id}">
-      <div class="doc-thumb">${d.photos?.[0] ? ph(d.photos[0], esc(d.title), false) : d.files?.[0] ? `<span class="ill file">${I('clip', 26, 1.6)}<b>${esc(fileExt(d.files[0]))}</b></span>` : `<span class="ill">${I('ticket', 28, 1.4)}</span>`}${(d.photos?.length || 0) + (d.files?.length || 0) > 1 ? `<span class="more">+${(d.photos?.length || 0) + (d.files?.length || 0) - 1}</span>` : ''}</div>
+      <div class="doc-thumb">${d.photos?.[0] ? ph(d.photos[0], esc(d.title), false) : d.files?.[0] ? `<span class="ill file">${I('clip', 26, 1.6)}<b>${esc(fileExt(d.files[0]))}</b></span>` : safeUrl(d.url) ? `<span class="ill file">${I('link', 26, 1.6)}<b>${esc(new URL(safeUrl(d.url)).hostname.replace(/^www\./, '').slice(0, 22))}</b></span>` : `<span class="ill">${I('ticket', 28, 1.4)}</span>`}${(d.photos?.length || 0) + (d.files?.length || 0) > 1 ? `<span class="more">+${(d.photos?.length || 0) + (d.files?.length || 0) - 1}</span>` : ''}</div>
       <div class="doc-body"><div class="row" style="gap:6px">${catIc(k)}<span class="faint" style="font-size:12px">${k.n}</span>${d.day ? `<span class="sp"></span><span class="tag accent">${d.day}일차</span>` : ''}</div>
         <b>${esc(d.title)}</b>${d.note ? `<div class="faint ellip1">${esc(d.note)}</div>` : ''}<div class="row faint" style="gap:5px;font-size:12px;margin-top:2px">${av(w, 16)}${esc(w.name)}</div></div></button>`; }).join('')}</div>`
     : `<div class="card">${empty('ticket', '아직 올린 서류가 없어요', '예약 확인 화면이나 티켓을 캡처해서 올려두면, 현장에서 바로 꺼내 볼 수 있어요.', `<button class="btn pri" data-act="add-doc">${I('plus')}첫 서류 올리기</button>`)}</div>`}
@@ -1944,6 +1944,10 @@ async function saveFiles(r, list) {
       try { const { pid } = await api('POST', r.id, { path: '/photos', body: { data: await blobToData(file), name: meta.name, type: meta.type } }); if (pid) { meta.ref = 'p:' + pid; meta.lid = lid; } }
       catch (e) { setTimeout(() => toast(`'${meta.name}'을(를) 서버에 올리지 못했어요 (${e.message || '연결 오류'}). 이 기기에서만 보여요.`), 1600); }
     }
+    if (shared(r) && isPdf(meta)) {
+      try { const { pages, total } = await pdfToPages(r, file); if (pages.length) { meta.pages = pages; meta.total = total; } }
+      catch (e) { setTimeout(() => toast(`'${meta.name}' 미리보기를 만들지 못했어요. 일행에게는 파일 이름만 보여요.`), 2200); }
+    }
     out.push(meta);
   }
   return out;
@@ -1953,6 +1957,25 @@ async function loadFile(r, f) {
   if (f.ref?.startsWith('p:') && shared(r)) { const b = await api('GET', r.id, { path: `/photos/${f.ref.slice(2)}` }); return b.type ? b : new Blob([b], { type: f.type }); }
   throw new Error(f.ref?.startsWith('l:') ? '올린 사람의 기기에만 있는 파일이에요' : '파일을 불러오지 못했어요');
 }
+// 링크: http(s) 주소만, 글 속 주소는 눌러서 열리게
+const safeUrl = (u) => { u = String(u || '').trim(); if (!u) return ''; if (!/^https?:\/\//i.test(u)) u = 'https://' + u; try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; } };
+const linkify = (t) => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,!?)\]'"]/g, (m) => `<a href="${m}" target="_blank" rel="noopener">${m}</a>`);
+const openUrl = (u) => { const x = safeUrl(u); if (x) window.open(x, '_blank', 'noopener'); };
+// PDF 쪽을 사진으로 바꿔 사진처럼 올려요 → 서버가 PDF를 안 받아도 일행 모두 앱에서 볼 수 있어요
+const PDF_PAGES = 12;
+async function pdfToPages(r, blob) {
+  const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise, out = [];
+  for (let i = 1; i <= Math.min(pdf.numPages, PDF_PAGES); i++) {
+    const page = await pdf.getPage(i), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 1400 / v0.width });
+    const c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: ctx, viewport: v }).promise;
+    out.push(c.toDataURL('image/jpeg', 0.8));
+  }
+  const refs = (await uploadPhotos(r, out)).filter(isRef);
+  return { pages: refs, total: pdf.numPages };
+}
+const isPdf = (f) => /pdf/i.test(f.type || '') || /\.pdf$/i.test(f.name || '');
 // PDF 보기: pdf.js 를 필요할 때만 불러와 페이지를 그려요 (내려받지 않고 앱 안에서)
 function loadPdfJs() {
   if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
@@ -1965,14 +1988,21 @@ function loadPdfJs() {
   }));
 }
 async function fileView(r, f) {
-  const isPdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name), isImg = /^image\//.test(f.type);
+  const pdfFile = isPdf(f), isImg = /^image\//.test(f.type);
   const m = openModal({ title: esc(f.name), cls: 'fileview', body: `<div class="fv-body"><p class="faint" style="text-align:center;margin:24px 0">불러오는 중…</p></div><div class="row" style="gap:6px"><button type="button" class="btn sm" data-dl disabled>${I('down2', 15)}내려받기</button><span class="faint" style="font-size:12px">${fileKb(f.size || 0)}</span></div>` });
   const box = $('.fv-body', m), dl = $('[data-dl]', m);
+  if (f.pages?.length) {
+    box.innerHTML = `<p class="faint" style="font-size:12px;margin:0">${f.total || f.pages.length}쪽${f.total > f.pages.length ? ` · 앞 ${f.pages.length}쪽 미리보기` : ''}</p>${f.pages.map((x, i) => ph(x, `${esc(f.name)} ${i + 1}쪽`, false)).join('')}`;
+    hydratePhotos();
+    loadFile(r, f).then((blob) => { const url = URL.createObjectURL(blob); dl.disabled = false; dl.onclick = () => { const a = document.createElement('a'); a.href = url; a.download = f.name; a.click(); }; })
+      .catch(() => { dl.replaceWith(Object.assign(document.createElement('span'), { className: 'faint', style: 'font-size:12px', textContent: '원본 파일은 올린 사람 기기에 있어요' })); });
+    return;
+  }
   try {
     const blob = await loadFile(r, f), url = URL.createObjectURL(blob);
     dl.disabled = false; dl.onclick = () => { const a = document.createElement('a'); a.href = url; a.download = f.name; a.click(); };
     if (isImg) { box.innerHTML = `<img src="${url}" alt="${esc(f.name)}" style="width:100%;border-radius:12px">`; return; }
-    if (!isPdf) { box.innerHTML = `<div class="fv-none">${I('clip', 28)}<b>${esc(f.name)}</b><p class="faint">이 형식(${esc(fileExt(f))})은 앱에서 바로 볼 수 없어요. 내려받아서 열어 주세요.</p></div>`; return; }
+    if (!pdfFile) { box.innerHTML = `<div class="fv-none">${I('clip', 28)}<b>${esc(f.name)}</b><p class="faint">이 형식(${esc(fileExt(f))})은 앱에서 바로 볼 수 없어요. 내려받아서 열어 주세요.</p></div>`; return; }
     const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
     box.innerHTML = `<p class="faint" style="font-size:12px;margin:0 0 6px">${pdf.numPages}쪽</p>`;
     const w = Math.min(box.clientWidth || 600, 900), dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -1992,19 +2022,22 @@ function docModal(r) {
       <label class="field"><span>이름</span><input type="text" name="title" maxlength="60" placeholder="예: 제주항공 왕복 e티켓 (비우면 파일 이름)"></label>
       <div class="field"><span>종류</span><div class="chips" style="flex-wrap:wrap">${DKINDS.map((k, i) => `<label class="chip ${i === 0 ? 'on' : ''}"><input type="radio" name="kind" value="${k.k}" ${i === 0 ? 'checked' : ''}>${catIc(k)}${k.n}</label>`).join('')}</div></div>
       <label class="field"><span>언제 쓰나요 <small>· 선택</small></span><select name="day"><option value="">날짜 없음</option>${Array.from({ length: dayCount(r) }, (_, i) => `<option value="${i + 1}">${i + 1}일차${dl(r, i + 1)}</option>`).join('')}</select></label>
+      <label class="field"><span>링크 <small>· 선택 · 예약 페이지, 바우처, 지도 주소</small></span><input type="text" name="url" placeholder="https://" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label class="field"><span>메모 <small>· 예약번호, 체크인 시간 등</small></span><textarea name="note" maxlength="300" style="min-height:70px"></textarea></label>`,
     ok: '올리기',
     onOk(f) {
       const fd = new FormData(f), all = fd.getAll('files').filter((x) => x.size);
       if (all.length > FILE_N) { toast(`한 번에 ${FILE_N}개까지 올릴 수 있어요`); return false; }
       const big = all.find((x) => x.size > FILE_MAX); if (big) { toast(`'${big.name}'이(가) 너무 커요 (${fileKb(big.size)}). 파일당 ${FILE_MAX / 1048576}MB까지예요.`); return false; }
-      const title = fd.get('title').trim() || (all[0] ? all[0].name.replace(/\.[^.]+$/, '') : '');
-      if (!title) { toast('이름을 넣거나 파일을 골라 주세요'); return false; }
+      const link = safeUrl(fd.get('url'));
+      if (String(fd.get('url') || '').trim() && !link) { toast('링크 주소를 확인해 주세요'); return false; }
+      const title = fd.get('title').trim() || (all[0] ? all[0].name.replace(/\.[^.]+$/, '') : link ? new URL(link).hostname.replace(/^www\./, '') : '');
+      if (!title) { toast('이름을 넣거나 파일·링크를 넣어 주세요'); return false; }
       const imgs = all.filter((x) => /^image\//.test(x.type)), others = all.filter((x) => !/^image\//.test(x.type));
       if (all.length) toast(shared(r) ? '올리는 중…' : '저장하는 중…');
       Promise.all(imgs.map((x) => shrink(x, 1600, 0.82))).then((l) => uploadPhotos(r, l.filter(Boolean))).then(async (photos) => {
         const files = await saveFiles(r, others);
-        const d = { id: uid(), title: title.slice(0, 60), kind: fd.get('kind'), day: +fd.get('day') || null, note: fd.get('note').trim(), photos, files, by: meId(r), at: now() };
+        const d = { id: uid(), title: title.slice(0, 60), kind: fd.get('kind'), day: +fd.get('day') || null, note: fd.get('note').trim(), url: link, photos, files, by: meId(r), at: now() };
         if (imgs.length && !photos.length && !files.length) return toast('사진을 읽지 못했어요. 다른 사진으로 다시 올려주세요.');
         r.docs.push(d); d.upd = now(); r.updatedAt = d.upd;
         if (!save()) { r.docs.pop(); return render(); }
@@ -2018,13 +2051,28 @@ function docView(r, d) {
   const f = openModal({
     title: esc(d.title),
     body: `<div class="row wrap" style="gap:8px"><span class="tag">${catIc(k)}${k.n}</span>${d.day ? `<span class="tag accent">${d.day}일차${dl(r, d.day)}</span>` : ''}<span class="faint" style="font-size:12px">${esc(member(r, d.by).name)} · ${timeAgo(d.at)}</span></div>
-      ${d.note ? `<p style="margin:0;white-space:pre-wrap">${esc(d.note)}</p>` : ''}
+      ${d.url && safeUrl(d.url) ? `<a class="btn pri doc-link" href="${esc(safeUrl(d.url))}" target="_blank" rel="noopener">${I('ext', 16)}링크 열기<span class="faint ellip1">${esc(new URL(safeUrl(d.url)).hostname)}</span></a>` : ''}
+      ${d.note ? `<p class="doc-note" style="margin:0;white-space:pre-wrap">${linkify(d.note)}</p>` : ''}
       ${(d.files || []).length ? `<div class="doc-files">${d.files.map((x, i) => `<button type="button" class="doc-file" data-fi="${i}">${I('clip', 18)}<span class="grow ellip1">${esc(x.name)}</span><span class="faint" style="font-size:12px">${esc(fileExt(x))} · ${fileKb(x.size || 0)}</span>${I('ext', 15)}</button>`).join('')}</div>` : ''}
       ${(d.photos || []).length ? `<div class="doc-full">${d.photos.map((x) => ph(x, esc(d.title))).join('')}</div>` : (d.files || []).length ? '' : '<p class="faint" style="margin:0">첨부한 사진·파일이 없어요</p>'}
       <button type="button" class="btn sm ghost danger" data-del style="align-self:flex-start">${I('trash', 15)}삭제</button>`,
   });
   hydratePhotos();
   $$('[data-fi]', f).forEach((b) => b.addEventListener('click', () => { const x = d.files[+b.dataset.fi]; closeModal(); fileView(r, x); }));
+  // 예전에 올린 PDF: 이 기기에 원본이 있으면 일행도 볼 수 있게 쪽 이미지 만들기
+  if (shared(r)) (d.files || []).forEach(async (x, i) => {
+    if (!isPdf(x) || x.pages?.length) return;
+    const blob = await loadFile(r, x).catch(() => null); if (!blob) return;
+    const b = $(`[data-fi="${i}"]`, f); if (!b) return;
+    b.insertAdjacentHTML('afterend', `<button type="button" class="btn sm" data-pg="${i}" style="align-self:flex-start">${I('share', 15)}일행도 볼 수 있게 올리기</button>`);
+    $(`[data-pg="${i}"]`, f).addEventListener('click', async (ev) => {
+      ev.target.disabled = true; ev.target.textContent = '미리보기 만드는 중…';
+      try { const { pages, total } = await pdfToPages(r, blob); if (!pages.length) throw new Error('서버에 올리지 못했어요');
+        const r1 = room() || r, dd = r1.docs.find((z) => z.id === d.id); if (dd?.files?.[i]) { Object.assign(dd.files[i], { pages, total }); touch(r1, dd); }
+        ev.target.textContent = '일행도 볼 수 있어요'; toast('이제 일행도 이 PDF를 볼 수 있어요');
+      } catch (e) { ev.target.disabled = false; ev.target.textContent = '다시 시도'; toast(e.message || '미리보기를 만들지 못했어요'); }
+    });
+  });
   $('[data-del]', f).addEventListener('click', () => { closeModal(); removeUndo(r, 'docs', d.id, `'${d.title}'을(를)`); });
 }
 
@@ -2729,7 +2777,7 @@ document.addEventListener('click', (ev) => {
     'add-exp': () => expModal(r, null, el.dataset.d ? { day: +el.dataset.d, pid: el.dataset.pid || '' } : {}),
     'jump-day': () => $(`#exp-d${el.dataset.d}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
     'add-doc': () => docModal(r),
-    'open-doc': () => docView(r, r.docs.find((d) => d.id === el.dataset.id)),
+    'open-doc': () => { const d = r.docs.find((x) => x.id === el.dataset.id); if (!d) return; if (safeUrl(d.url) && !d.photos?.length && !d.files?.length && !d.note) return openUrl(d.url); docView(r, d); },
     'edit-exp': () => expModal(r, r.expenses.find((e) => e.id === el.dataset.id)),
     'copy-settle': () => { const { tx } = settle(r); copy(`💸 ${r.name} 정산\n총 ${won(r.expenses.reduce((s, e) => s + e.amount, 0))}\n\n` + tx.map((t) => `${member(r, t.from).name} → ${member(r, t.to).name}  ${won(t.amt)}`).join('\n'), '정산 결과를 복사했어요'); },
     'pack-template': () => { PACK_TEMPLATE.forEach((t) => { if (!r.checklist.some((c) => c.text === t)) r.checklist.push({ id: uid(), text: t, who: null, done: false, upd: now() }); }); touch(r); render(); },
