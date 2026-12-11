@@ -1920,29 +1920,92 @@ function docsTab(r) {
   return `${vaultSeg(r, 'docs')}<div class="sec"><div><h2>티켓 · 서류</h2><p>항공권, 숙소 예약, 입장권 캡처를 한곳에. ${shared(r) ? '일행 모두가 함께 봐요.' : '함께 보는 여행방으로 열면 일행도 볼 수 있어요.'}</p></div>
     <div class="acts"><button class="btn pri" data-act="add-doc">${I('plus')}올리기</button></div></div>
   ${list.length ? `<div class="docs">${list.map((d) => { const k = dkind(d.kind), w = member(r, d.by); return `<button class="doc" data-act="open-doc" data-id="${d.id}">
-      <div class="doc-thumb">${d.photos?.[0] ? ph(d.photos[0], esc(d.title), false) : `<span class="ill">${I('ticket', 28, 1.4)}</span>`}${d.photos?.length > 1 ? `<span class="more">+${d.photos.length - 1}</span>` : ''}</div>
+      <div class="doc-thumb">${d.photos?.[0] ? ph(d.photos[0], esc(d.title), false) : d.files?.[0] ? `<span class="ill file">${I('clip', 26, 1.6)}<b>${esc(fileExt(d.files[0]))}</b></span>` : `<span class="ill">${I('ticket', 28, 1.4)}</span>`}${(d.photos?.length || 0) + (d.files?.length || 0) > 1 ? `<span class="more">+${(d.photos?.length || 0) + (d.files?.length || 0) - 1}</span>` : ''}</div>
       <div class="doc-body"><div class="row" style="gap:6px">${catIc(k)}<span class="faint" style="font-size:12px">${k.n}</span>${d.day ? `<span class="sp"></span><span class="tag accent">${d.day}일차</span>` : ''}</div>
         <b>${esc(d.title)}</b>${d.note ? `<div class="faint ellip1">${esc(d.note)}</div>` : ''}<div class="row faint" style="gap:5px;font-size:12px;margin-top:2px">${av(w, 16)}${esc(w.name)}</div></div></button>`; }).join('')}</div>`
     : `<div class="card">${empty('ticket', '아직 올린 서류가 없어요', '예약 확인 화면이나 티켓을 캡처해서 올려두면, 현장에서 바로 꺼내 볼 수 있어요.', `<button class="btn pri" data-act="add-doc">${I('plus')}첫 서류 올리기</button>`)}</div>`}
   ${receipts.length ? `<div class="sec"><div><h2>정산 영수증</h2><p>지출에 붙인 영수증이에요.</p></div></div>
     <div class="card rows">${receipts.map((e) => `<button class="r" data-act="edit-exp" data-id="${e.id}">${I('clip', 16)}<b class="grow">${esc(e.title)}</b><span class="faint" style="font-size:12px">${e.photos.length}장</span><span class="amt">${won(e.amount)}</span></button>`).join('')}</div>` : ''}`;
 }
+// ───── 보관함 파일 (PDF 등): 이 기기(IndexedDB)에 저장하고, 공유방이면 서버에도 올려 일행이 봐요 ─────
+const FILE_MAX = 10 * 1024 * 1024, FILE_N = 6;
+const FILE_ACCEPT = 'image/*,application/pdf,.pdf,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip';
+const fileDB = () => (fileDB.p ||= new Promise((res, rej) => { const q = indexedDB.open('moa-files', 1); q.onupgradeneeded = () => q.result.createObjectStore('f'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }));
+const idb = async (mode, fn) => { const db = await fileDB(); return new Promise((res, rej) => { const t = db.transaction('f', mode), q = fn(t.objectStore('f')); t.oncomplete = () => res(q?.result); t.onerror = () => rej(t.error); }); };
+const fileKb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+const fileExt = (f) => (String(f.name || '').split('.').pop() || '').slice(0, 5).toUpperCase();
+const blobToData = (b) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(b); });
+async function saveFiles(r, list) {
+  const out = [];
+  for (const file of list) {
+    const lid = uid(), meta = { name: file.name.slice(0, 80), type: (file.type || 'application/octet-stream').slice(0, 80), size: file.size, ref: 'l:' + lid };
+    try { await idb('readwrite', (st) => st.put(file, lid)); } catch (e) { /* 이 기기 저장 실패 → 서버만 */ }
+    if (shared(r)) {
+      try { const { pid } = await api('POST', r.id, { path: '/photos', body: { data: await blobToData(file), name: meta.name, type: meta.type } }); if (pid) { meta.ref = 'p:' + pid; meta.lid = lid; } }
+      catch (e) { setTimeout(() => toast(`'${meta.name}'을(를) 서버에 올리지 못했어요 (${e.message || '연결 오류'}). 이 기기에서만 보여요.`), 1600); }
+    }
+    out.push(meta);
+  }
+  return out;
+}
+async function loadFile(r, f) {
+  if (f.lid || f.ref?.startsWith('l:')) { const b = await idb('readonly', (st) => st.get(f.lid || f.ref.slice(2))).catch(() => null); if (b) return b; }
+  if (f.ref?.startsWith('p:') && shared(r)) { const b = await api('GET', r.id, { path: `/photos/${f.ref.slice(2)}` }); return b.type ? b : new Blob([b], { type: f.type }); }
+  throw new Error(f.ref?.startsWith('l:') ? '올린 사람의 기기에만 있는 파일이에요' : '파일을 불러오지 못했어요');
+}
+// PDF 보기: pdf.js 를 필요할 때만 불러와 페이지를 그려요 (내려받지 않고 앱 안에서)
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return (loadPdfJs.p ||= new Promise((res, rej) => {
+    const s = document.createElement('script'), base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+    s.src = base + 'pdf.min.js';
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js'; res(window.pdfjsLib); };
+    s.onerror = () => { loadPdfJs.p = null; rej(new Error('PDF 보기 기능을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.')); };
+    document.head.appendChild(s);
+  }));
+}
+async function fileView(r, f) {
+  const isPdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name), isImg = /^image\//.test(f.type);
+  const m = openModal({ title: esc(f.name), cls: 'fileview', body: `<div class="fv-body"><p class="faint" style="text-align:center;margin:24px 0">불러오는 중…</p></div><div class="row" style="gap:6px"><button type="button" class="btn sm" data-dl disabled>${I('down2', 15)}내려받기</button><span class="faint" style="font-size:12px">${fileKb(f.size || 0)}</span></div>` });
+  const box = $('.fv-body', m), dl = $('[data-dl]', m);
+  try {
+    const blob = await loadFile(r, f), url = URL.createObjectURL(blob);
+    dl.disabled = false; dl.onclick = () => { const a = document.createElement('a'); a.href = url; a.download = f.name; a.click(); };
+    if (isImg) { box.innerHTML = `<img src="${url}" alt="${esc(f.name)}" style="width:100%;border-radius:12px">`; return; }
+    if (!isPdf) { box.innerHTML = `<div class="fv-none">${I('clip', 28)}<b>${esc(f.name)}</b><p class="faint">이 형식(${esc(fileExt(f))})은 앱에서 바로 볼 수 없어요. 내려받아서 열어 주세요.</p></div>`; return; }
+    const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+    box.innerHTML = `<p class="faint" style="font-size:12px;margin:0 0 6px">${pdf.numPages}쪽</p>`;
+    const w = Math.min(box.clientWidth || 600, 900), dpr = Math.min(2, window.devicePixelRatio || 1);
+    for (let i = 1; i <= Math.min(pdf.numPages, 40); i++) {
+      if (!document.body.contains(box)) return; // 창을 닫으면 멈춰요
+      const page = await pdf.getPage(i), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: (w / v0.width) * dpr });
+      const c = document.createElement('canvas'); c.width = v.width; c.height = v.height; c.className = 'fv-page';
+      box.appendChild(c); await page.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
+    }
+    if (pdf.numPages > 40) box.insertAdjacentHTML('beforeend', '<p class="faint" style="text-align:center">40쪽까지 보여드려요. 나머지는 내려받아 주세요.</p>');
+  } catch (e) { box.innerHTML = `<div class="fv-none">${I('clip', 28)}<p class="faint">${esc(e.message || '파일을 열지 못했어요')}</p></div>`; }
+}
 function docModal(r) {
   openModal({
     title: '티켓 · 서류 올리기',
-    body: `<label class="field"><span>사진 <small>· 캡처 화면도 좋아요, 최대 6장</small></span><input type="file" name="files" accept="image/*" multiple required style="height:auto;padding:10px"></label>
-      <label class="field"><span>이름</span><input type="text" name="title" required maxlength="60" placeholder="예: 제주항공 왕복 e티켓"></label>
+    body: `<label class="field"><span>사진·파일 <small>· 선택 · 사진, PDF, 한글·워드·엑셀 등 최대 ${FILE_N}개, 파일당 ${FILE_MAX / 1048576}MB</small></span><input type="file" name="files" accept="${FILE_ACCEPT}" multiple style="height:auto;padding:10px"></label>
+      <label class="field"><span>이름</span><input type="text" name="title" maxlength="60" placeholder="예: 제주항공 왕복 e티켓 (비우면 파일 이름)"></label>
       <div class="field"><span>종류</span><div class="chips" style="flex-wrap:wrap">${DKINDS.map((k, i) => `<label class="chip ${i === 0 ? 'on' : ''}"><input type="radio" name="kind" value="${k.k}" ${i === 0 ? 'checked' : ''}>${catIc(k)}${k.n}</label>`).join('')}</div></div>
       <label class="field"><span>언제 쓰나요 <small>· 선택</small></span><select name="day"><option value="">날짜 없음</option>${Array.from({ length: dayCount(r) }, (_, i) => `<option value="${i + 1}">${i + 1}일차${dl(r, i + 1)}</option>`).join('')}</select></label>
       <label class="field"><span>메모 <small>· 예약번호, 체크인 시간 등</small></span><textarea name="note" maxlength="300" style="min-height:70px"></textarea></label>`,
     ok: '올리기',
     onOk(f) {
-      const fd = new FormData(f), files = fd.getAll('files').filter((x) => x.size).slice(0, 6);
-      if (!files.length) { toast('사진을 골라주세요'); return false; }
-      toast(shared(r) ? '올리는 중…' : '저장하는 중…');
-      Promise.all(files.map((x) => shrink(x, 1600, 0.82))).then((l) => uploadPhotos(r, l.filter(Boolean))).then((photos) => {
-        const d = { id: uid(), title: fd.get('title').trim(), kind: fd.get('kind'), day: +fd.get('day') || null, note: fd.get('note').trim(), photos, by: meId(r), at: now() };
-        if (!photos.length) return toast('사진을 읽지 못했어요. 다른 사진으로 다시 올려주세요.');
+      const fd = new FormData(f), all = fd.getAll('files').filter((x) => x.size);
+      if (all.length > FILE_N) { toast(`한 번에 ${FILE_N}개까지 올릴 수 있어요`); return false; }
+      const big = all.find((x) => x.size > FILE_MAX); if (big) { toast(`'${big.name}'이(가) 너무 커요 (${fileKb(big.size)}). 파일당 ${FILE_MAX / 1048576}MB까지예요.`); return false; }
+      const title = fd.get('title').trim() || (all[0] ? all[0].name.replace(/\.[^.]+$/, '') : '');
+      if (!title) { toast('이름을 넣거나 파일을 골라 주세요'); return false; }
+      const imgs = all.filter((x) => /^image\//.test(x.type)), others = all.filter((x) => !/^image\//.test(x.type));
+      if (all.length) toast(shared(r) ? '올리는 중…' : '저장하는 중…');
+      Promise.all(imgs.map((x) => shrink(x, 1600, 0.82))).then((l) => uploadPhotos(r, l.filter(Boolean))).then(async (photos) => {
+        const files = await saveFiles(r, others);
+        const d = { id: uid(), title: title.slice(0, 60), kind: fd.get('kind'), day: +fd.get('day') || null, note: fd.get('note').trim(), photos, files, by: meId(r), at: now() };
+        if (imgs.length && !photos.length && !files.length) return toast('사진을 읽지 못했어요. 다른 사진으로 다시 올려주세요.');
         r.docs.push(d); d.upd = now(); r.updatedAt = d.upd;
         if (!save()) { r.docs.pop(); return render(); }
         queuePush(r); go(`#/r/${r.id}/docs`); render(); toast(shared(r) ? '보관함에 넣었어요. 일행도 볼 수 있어요' : '보관함에 넣었어요');
@@ -1956,10 +2019,12 @@ function docView(r, d) {
     title: esc(d.title),
     body: `<div class="row wrap" style="gap:8px"><span class="tag">${catIc(k)}${k.n}</span>${d.day ? `<span class="tag accent">${d.day}일차${dl(r, d.day)}</span>` : ''}<span class="faint" style="font-size:12px">${esc(member(r, d.by).name)} · ${timeAgo(d.at)}</span></div>
       ${d.note ? `<p style="margin:0;white-space:pre-wrap">${esc(d.note)}</p>` : ''}
-      <div class="doc-full">${(d.photos || []).map((x) => ph(x, esc(d.title))).join('') || '<p class="faint">사진이 없어요</p>'}</div>
+      ${(d.files || []).length ? `<div class="doc-files">${d.files.map((x, i) => `<button type="button" class="doc-file" data-fi="${i}">${I('clip', 18)}<span class="grow ellip1">${esc(x.name)}</span><span class="faint" style="font-size:12px">${esc(fileExt(x))} · ${fileKb(x.size || 0)}</span>${I('ext', 15)}</button>`).join('')}</div>` : ''}
+      ${(d.photos || []).length ? `<div class="doc-full">${d.photos.map((x) => ph(x, esc(d.title))).join('')}</div>` : (d.files || []).length ? '' : '<p class="faint" style="margin:0">첨부한 사진·파일이 없어요</p>'}
       <button type="button" class="btn sm ghost danger" data-del style="align-self:flex-start">${I('trash', 15)}삭제</button>`,
   });
   hydratePhotos();
+  $$('[data-fi]', f).forEach((b) => b.addEventListener('click', () => { const x = d.files[+b.dataset.fi]; closeModal(); fileView(r, x); }));
   $('[data-del]', f).addEventListener('click', () => { closeModal(); removeUndo(r, 'docs', d.id, `'${d.title}'을(를)`); });
 }
 
