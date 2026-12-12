@@ -896,7 +896,7 @@ th:hover .col-rs::after,.col-rs.on::after{background:var(--accent)}
 .doc-file:hover{border-color:var(--accent)}
 .fileview .modal{width:min(900px,100%)}
 .fv-body{display:flex;flex-direction:column;gap:10px;max-height:calc(100dvh - 190px);overflow-y:auto}
-.fv-page{width:100%;height:auto;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.12);background:#fff}
+.fv-page{border-radius:8px;background:#fff}
 .fv-none{display:flex;flex-direction:column;align-items:center;gap:8px;padding:30px 10px;text-align:center;color:var(--muted)}
 
 .doc-link{justify-content:flex-start;gap:8px;min-width:0}
@@ -904,3 +904,22 @@ th:hover .col-rs::after,.col-rs.on::after{background:var(--accent)}
 .doc-note a,.fv-body a{color:var(--accent);text-decoration:underline;word-break:break-all}
 .fv-body .ph{aspect-ratio:auto;min-height:160px;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.12);background:#fff}
 .fv-body .ph img{height:auto;object-fit:contain}
+
+/* 슬라이드: 옆으로 넘기기, 사진은 잘리지 않게 전체 */
+.car{position:relative;outline:none}
+.car-track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;scrollbar-width:none;border-radius:14px;background:var(--sunk);overscroll-behavior-x:contain}
+.car-track::-webkit-scrollbar{display:none}
+.car-slide{flex:0 0 100%;min-width:0;scroll-snap-align:center;scroll-snap-stop:always;display:grid;place-items:center;padding:8px;box-sizing:border-box}
+.car-slide .ph{aspect-ratio:auto;width:100%;min-height:0;background:none;border-radius:10px;display:grid;place-items:center}
+.car-slide .ph img,.car-slide canvas{display:block;width:auto;max-width:100%;height:auto;max-height:min(66vh,640px);object-fit:contain;margin:0 auto;border-radius:8px}
+.car-slide canvas{box-shadow:0 2px 10px rgba(0,0,0,.12);background:#fff}
+.pdf-slot{display:grid;place-items:center;width:100%;min-height:240px}
+.car-nav{position:absolute;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:50%;border:0;background:color-mix(in srgb,var(--surface) 88%,transparent);box-shadow:0 2px 10px rgba(0,0,0,.18);font-size:24px;line-height:1;color:var(--text);cursor:pointer;display:grid;place-items:center;transition:opacity .15s}
+.car-nav.prev{left:8px}.car-nav.next{right:8px}
+.car-nav[disabled]{opacity:0;pointer-events:none}
+@media (hover:none){.car-nav{display:none}}
+.car-count{position:absolute;right:10px;bottom:10px;padding:3px 10px;border-radius:99px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;font-variant-numeric:tabular-nums}
+.car-count b{font-weight:800}
+.fv-body{gap:8px}
+/* 보관함 카드 썸네일: 잘리지 않게 전체 */
+.doc-thumb .ph img{object-fit:contain;background:var(--sunk)}
