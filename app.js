@@ -255,7 +255,10 @@ async function pollNow() {
 }
 setInterval(pollNow, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollNow(); if (room()) safeRender(); } });
-addEventListener('online', () => { const r = room(); if (shared(r)) pushNow(r.id); });
+addEventListener('online', () => { const r = room(); if (shared(r)) pushNow(r.id); netState(); setTimeout(() => offlineWarm(room()), 1500); });
+addEventListener('offline', () => netState());
+function netState() { document.documentElement.classList.toggle('is-offline', !navigator.onLine); }
+netState();
 document.addEventListener('focusout', () => setTimeout(() => { if (sync.deferred) safeRender(); }, 50));
 async function makeShared(r) {
   const auth = { key: newKey(), admin: newKey() };
@@ -349,6 +352,25 @@ async function uploadPhotos(r, list) {
     else { out.push(d); setTimeout(() => toast(`사진을 서버에 올리지 못했어요 (${err?.message || '연결 오류'}). 이 기기에서만 보여요.`), 1600); }
   }
   return out;
+}
+// 오프라인 대비: 연결돼 있을 때 이 여행방의 공유 사진·PDF 쪽을 미리 받아 두면, 인터넷이 없어도 그대로 보여요
+const warmed = new Set();
+function offlineWarm(r) {
+  if (!r || !shared(r) || !navigator.onLine || offlineWarm.busy) return;
+  const refs = new Set();
+  const add = (x) => { if (isRef(x) && !warmed.has(x)) refs.add(x); };
+  (r.docs || []).forEach((d) => { (d.photos || []).forEach(add); (d.files || []).forEach((f) => (f.pages || []).forEach(add)); });
+  (r.journal || []).forEach((j) => (j.photos || []).forEach(add));
+  (r.expenses || []).forEach((e) => (e.photos || []).forEach(add));
+  const libs = [];
+  if ((r.docs || []).some((d) => (d.files || []).some(isPdf)) && !warmed.has('pdfjs')) libs.push('pdfjs');
+  if (!refs.size && !libs.length) return;
+  offlineWarm.busy = true;
+  const list = [...refs];
+  const one = async () => { while (list.length) { const ref = list.shift(); try { const b = await api('GET', r.id, { path: `/photos/${ref.slice(2)}` }); if (b) warmed.add(ref); } catch (e) { /* 다음에 다시 */ } } };
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  Promise.all([one(), one(), one(), ...libs.map(() => Promise.all([fetch(base + 'pdf.min.js', { mode: 'no-cors' }), fetch(base + 'pdf.worker.min.js', { mode: 'no-cors' })]).then(() => warmed.add('pdfjs')).catch(() => {}))])
+    .finally(() => { offlineWarm.busy = false; });
 }
 function hydratePhotos() {
   const r = room(); if (!r) return;
@@ -834,7 +856,7 @@ function render() {
     if (mapCtl.kind) $('.map-src')?.replaceChildren(document.createTextNode(PNAME[mapCtl.kind]));
   }
   if (r && rt.tab === 'chat') { const el = $('.msgs'); if (el) el.scrollTop = el.scrollHeight; markSeen(r); }
-  if (r) { hydratePhotos(); if (rt.tab === 'plan' || rt.tab === 'today') loadWeather(r); }
+  if (r) { hydratePhotos(); if (rt.tab === 'plan' || rt.tab === 'today') loadWeather(r); clearTimeout(offlineWarm.t); offlineWarm.t = setTimeout(() => offlineWarm(room()), 2500); }
   scrollTo(0, y);
   if (sx) { const w = $('.sheet-wrap'); if (w) w.scrollLeft = sx; }
   if (keep) $(keep)?.focus({ preventScroll: true });
