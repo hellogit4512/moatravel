@@ -296,14 +296,48 @@ function passGate(r) {
 const ph = (src, alt = '사진', act = true) => { const a = act ? ' data-act="photo"' : ''; return isRef(src) ? `<span class="ph"><img data-photo="${esc(src)}" alt="${alt}"${a}></span>` : PHOTO_OK.test(src || '') ? `<span class="ph"><img src="${src}" alt="${alt}"${a} class="ready" loading="lazy"></span>` : ''; };
 const photoCache = new Map();
 // 슬라이드: 여러 장은 옆으로 넘겨 봐요 (손가락 / ‹ › / 키보드), 잘리지 않게 전체 보기
-const slides = (items) => (items.length ? `<div class="car" data-car tabindex="0"><div class="car-track">${items.map((x) => `<div class="car-slide">${x}</div>`).join('')}</div>${items.length > 1 ? `<button type="button" class="car-nav prev" data-car-go="-1" aria-label="이전">‹</button><button type="button" class="car-nav next" data-car-go="1" aria-label="다음">›</button><div class="car-count"><b>1</b> / ${items.length}</div>` : ''}</div>` : '');
+const slides = (items) => (items.length ? `<div class="car" data-car tabindex="0"><div class="car-track">${items.map((x) => `<div class="car-slide">${x}</div>`).join('')}</div>${items.length > 1 ? `<button type="button" class="car-nav car-prev" data-car-go="-1" aria-label="이전">${I('back', 20, 2.2)}</button><button type="button" class="car-nav car-next" data-car-go="1" aria-label="다음">${I('back', 20, 2.2)}</button><div class="car-count"><b>1</b> / ${items.length}</div>` : ''}</div>` : '');
 function carSync(track) {
   const car = track.closest('.car'), n = track.children.length, i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
   const b = car?.querySelector('.car-count b'); if (b) b.textContent = Math.min(n, i + 1);
-  car?.querySelector('.prev')?.toggleAttribute('disabled', i <= 0); car?.querySelector('.next')?.toggleAttribute('disabled', i >= n - 1);
+  car?.querySelector('.car-prev')?.toggleAttribute('disabled', i <= 0); car?.querySelector('.car-next')?.toggleAttribute('disabled', i >= n - 1);
 }
 document.addEventListener('scroll', (e) => { if (e.target.classList?.contains('car-track')) carSync(e.target); }, true);
 document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-car-go]'); if (!b) return; e.preventDefault(); e.stopPropagation(); const t = b.closest('.car').querySelector('.car-track'); t.scrollBy({ left: +b.dataset.carGo * t.clientWidth, behavior: 'smooth' }); }, true);
+function lightbox(srcs, start = 0) {
+  if (!srcs.length) return;
+  let lb = $('#lb'); lb?.remove();
+  lb = document.createElement('div'); lb.id = 'lb'; lb.className = 'lb'; lb.setAttribute('role', 'dialog'); lb.setAttribute('aria-label', '크게 보기');
+  lb.innerHTML = `<div class="lb-track">${srcs.map((u, i) => `<div class="lb-slide"><img src="${esc(u)}" alt="${i + 1}번째" draggable="false"></div>`).join('')}</div>
+    <button type="button" class="lb-x" aria-label="닫기">${I('x', 22, 2.2)}</button>${srcs.length > 1 ? `<div class="lb-count"><b>${start + 1}</b> / ${srcs.length}</div>
+    <button type="button" class="lb-nav lb-prev" aria-label="이전">${I('back', 24, 2.2)}</button><button type="button" class="lb-nav lb-next" aria-label="다음">${I('back', 24, 2.2)}</button>` : ''}<p class="lb-hint">두 번 탭하면 확대 · 아래로 내리면 닫기</p>`;
+  document.body.appendChild(lb); document.documentElement.classList.add('lb-open');
+  const tr = $('.lb-track', lb), close = () => { lb.classList.add('out'); setTimeout(() => { lb.remove(); document.documentElement.classList.remove('lb-open'); }, 180); };
+  requestAnimationFrame(() => { tr.scrollLeft = start * tr.clientWidth; });
+  const sync = () => { const i = Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth)); const b = $('.lb-count b', lb); if (b) b.textContent = i + 1; };
+  tr.addEventListener('scroll', sync, { passive: true });
+  $('.lb-x', lb).onclick = close;
+  lb.querySelectorAll('.lb-nav').forEach((b) => (b.onclick = () => tr.scrollBy({ left: (b.classList.contains('lb-prev') ? -1 : 1) * tr.clientWidth, behavior: 'smooth' })));
+  // 두 번 탭(더블클릭) 확대 / 원래대로
+  let last = 0;
+  const zoom = (sl, x, y) => { const z = sl.classList.toggle('zoom'); if (z) requestAnimationFrame(() => { sl.scrollLeft = x * sl.scrollWidth - sl.clientWidth / 2; sl.scrollTop = y * sl.scrollHeight - sl.clientHeight / 2; }); };
+  tr.addEventListener('click', (e) => { const sl = e.target.closest('.lb-slide'); if (!sl) return; const t = Date.now(); if (t - last < 320) { const r = e.target.getBoundingClientRect(); zoom(sl, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); last = 0; } else last = t; });
+  // 아래로 끌면 닫기 (확대 중이 아닐 때)
+  let y0 = null, x0 = 0, dy = 0;
+  lb.addEventListener('touchstart', (e) => { const sl = e.target.closest('.lb-slide'); if (e.touches.length !== 1 || sl?.classList.contains('zoom')) { y0 = null; return; } y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; dy = 0; }, { passive: true });
+  lb.addEventListener('touchmove', (e) => { if (y0 == null) return; const ddy = e.touches[0].clientY - y0, ddx = e.touches[0].clientX - x0; if (dy === 0 && Math.abs(ddx) > Math.abs(ddy)) { y0 = null; return; } if (ddy > 0) { dy = ddy; e.preventDefault(); tr.style.transform = `translateY(${dy}px)`; lb.style.background = `rgba(0,0,0,${Math.max(0.35, 0.94 - dy / 500)})`; } }, { passive: false });
+  lb.addEventListener('touchend', () => { if (y0 == null) return; if (dy > 110) close(); else { tr.style.transform = ''; lb.style.background = ''; } y0 = null; });
+  lb._close = close;
+}
+// 슬라이드 속 사진·쪽을 누르면 크게 보기
+document.addEventListener('click', (e) => {
+  const el = e.target.closest?.('.car-slide img, .car-slide canvas'); if (!el || e.target.closest('#lb')) return;
+  e.preventDefault(); e.stopPropagation();
+  const items = [...el.closest('.car-track').querySelectorAll('img, canvas')];
+  const srcs = items.map((x) => (x.tagName === 'CANVAS' ? x.toDataURL('image/jpeg', 0.92) : x.src)).filter(Boolean);
+  lightbox(srcs, Math.max(0, items.indexOf(el)));
+}, true);
+document.addEventListener('keydown', (e) => { const lb = $('#lb'); if (!lb) return; if (e.key === 'Escape') { e.stopPropagation(); lb._close(); } if (/^Arrow(Left|Right)$/.test(e.key)) { const t = $('.lb-track', lb); t.scrollBy({ left: (e.key === 'ArrowLeft' ? -1 : 1) * t.clientWidth, behavior: 'smooth' }); } }, true);
 document.addEventListener('keydown', (e) => { const c = e.target.closest?.('[data-car]'); if (!c || !/^Arrow(Left|Right)$/.test(e.key)) return; const t = c.querySelector('.car-track'); t.scrollBy({ left: (e.key === 'ArrowLeft' ? -1 : 1) * t.clientWidth, behavior: 'smooth' }); });
 async function uploadPhotos(r, list) {
   if (!shared(r)) return list;
@@ -721,6 +755,8 @@ function openModal({ title, body, ok = '저장', onOk, danger, raw, onClose, cls
   </form></div>`;
   const form = $('form', root);
   form._onClose = onClose;
+  document.documentElement.classList.add('modal-open');
+  sheetDrag(form);
   form.addEventListener('submit', (e) => { e.preventDefault(); if (onOk && onOk(form) !== false) closeModal(); });
   $$('[data-close]', root).forEach((b) => b.addEventListener('click', () => closeModal()));
   $('.overlay', root).addEventListener('mousedown', (e) => { if (e.target.classList.contains('overlay')) closeModal(); });
@@ -731,9 +767,30 @@ function openModal({ title, body, ok = '저장', onOk, danger, raw, onClose, cls
   });
   return form;
 }
+// 모바일 아래 시트: 맨 위에서 아래로 끌면 창이 따라 내려가다 닫혀요 (뒤 화면은 움직이지 않아요)
+function sheetDrag(m) {
+  let y0 = null, x0 = 0, dy = 0;
+  m.addEventListener('touchstart', (e) => {
+    if (!matchMedia('(max-width:760px)').matches || e.touches.length !== 1 || e.target.closest('input,textarea,select,.car-track,.cat-grid,.stk-panel')) { y0 = null; return; }
+    if (m.scrollTop > 0 && !e.target.closest('.grab,.modal-h')) { y0 = null; return; }
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; dy = 0;
+  }, { passive: true });
+  m.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    const d = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
+    if (dy === 0 && Math.abs(dx) > Math.abs(d)) { y0 = null; return; }
+    if (d <= 0) { if (dy > 0) { dy = 0; m.style.transform = ''; } return; }
+    dy = d; e.preventDefault(); m.style.transition = 'none'; m.style.transform = `translateY(${dy}px)`;
+  }, { passive: false });
+  m.addEventListener('touchend', () => {
+    if (y0 == null) return; y0 = null; m.style.transition = 'transform .22s var(--ease)';
+    if (dy > 120) { m.style.transform = 'translateY(100%)'; setTimeout(closeModal, 200); } else m.style.transform = '';
+  });
+}
 function closeModal() {
   const f = $('#modal-root form'); const cb = f?._onClose;
   $('#modal-root').innerHTML = '';
+  document.documentElement.classList.remove('modal-open');
   cb?.();
   if (sync.deferred) setTimeout(safeRender, 0);
 }
@@ -1997,9 +2054,9 @@ function loadPdfJs() {
     document.head.appendChild(s);
   }));
 }
-async function fileView(r, f) {
+async function fileView(r, f, back) {
   const pdfFile = isPdf(f), isImg = /^image\//.test(f.type);
-  const m = openModal({ title: esc(f.name), cls: 'fileview', body: `<div class="fv-body"><p class="faint" style="text-align:center;margin:24px 0">불러오는 중…</p></div><div class="row" style="gap:6px"><button type="button" class="btn sm" data-dl disabled>${I('down2', 15)}내려받기</button><span class="faint" style="font-size:12px">${fileKb(f.size || 0)}</span></div>` });
+  const m = openModal({ title: esc(f.name), cls: 'fileview', onClose: back, body: `<div class="fv-body"><p class="faint" style="text-align:center;margin:24px 0">불러오는 중…</p></div><div class="row" style="gap:6px"><button type="button" class="btn sm" data-dl disabled>${I('down2', 15)}내려받기</button><span class="faint" style="font-size:12px">${fileKb(f.size || 0)}</span></div>` });
   const box = $('.fv-body', m), dl = $('[data-dl]', m);
   if (f.pages?.length) {
     box.innerHTML = `${slides(f.pages.map((x, i) => ph(x, `${esc(f.name)} ${i + 1}쪽`, false)))}${f.total > f.pages.length ? `<p class="faint" style="font-size:12px;margin:0;text-align:center">전체 ${f.total}쪽 중 앞 ${f.pages.length}쪽 미리보기</p>` : ''}`;
@@ -2070,7 +2127,7 @@ function docView(r, d) {
       <button type="button" class="btn sm ghost danger" data-del style="align-self:flex-start">${I('trash', 15)}삭제</button>`,
   });
   hydratePhotos();
-  $$('[data-fi]', f).forEach((b) => b.addEventListener('click', () => { const x = d.files[+b.dataset.fi]; closeModal(); fileView(r, x); }));
+  $$('[data-fi]', f).forEach((b) => b.addEventListener('click', () => { const x = d.files[+b.dataset.fi]; closeModal(); fileView(r, x, () => setTimeout(() => { const r1 = room() || r, dd = r1.docs.find((z) => z.id === d.id); if (dd && route().tab === 'docs') docView(r1, dd); }, 0)); }));
   // 예전에 올린 PDF: 이 기기에 원본이 있으면 일행도 볼 수 있게 쪽 이미지 만들기
   if (shared(r)) (d.files || []).forEach(async (x, i) => {
     if (!isPdf(x) || x.pages?.length) return;
