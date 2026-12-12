@@ -945,3 +945,7 @@ html.modal-open,html.modal-open body,html.lb-open,html.lb-open body{overflow:hid
 .lb-nav.lb-prev{left:14px}.lb-nav.lb-next{right:14px}.lb-nav.lb-next .i{transform:rotate(180deg)}
 @media (hover:none){.lb-nav{display:none}}
 .lb-hint{position:absolute;left:0;right:0;bottom:calc(16px + env(safe-area-inset-bottom));margin:0;text-align:center;color:rgba(255,255,255,.6);font-size:12px;pointer-events:none}
+
+/* 오프라인 안내: 저장된 내용으로 보는 중 */
+html.is-offline body::before{content:'오프라인 · 저장된 내용으로 보는 중';white-space:nowrap;position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:1150;max-width:calc(100vw - 24px);padding:5px 12px;border-radius:99px;background:var(--ink);color:var(--on-ink);font-size:12px;opacity:.92;font-weight:600;box-shadow:0 6px 18px rgba(0,0,0,.18);text-align:center;pointer-events:none}
+@media (max-width:1180px){html.is-offline body::before{bottom:calc(var(--bnav) + env(safe-area-inset-bottom) + 10px)}}
