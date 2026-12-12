@@ -295,6 +295,16 @@ function passGate(r) {
 // 공유 사진: 서버에서 받아 화면에 붙이기
 const ph = (src, alt = '사진', act = true) => { const a = act ? ' data-act="photo"' : ''; return isRef(src) ? `<span class="ph"><img data-photo="${esc(src)}" alt="${alt}"${a}></span>` : PHOTO_OK.test(src || '') ? `<span class="ph"><img src="${src}" alt="${alt}"${a} class="ready" loading="lazy"></span>` : ''; };
 const photoCache = new Map();
+// 슬라이드: 여러 장은 옆으로 넘겨 봐요 (손가락 / ‹ › / 키보드), 잘리지 않게 전체 보기
+const slides = (items) => (items.length ? `<div class="car" data-car tabindex="0"><div class="car-track">${items.map((x) => `<div class="car-slide">${x}</div>`).join('')}</div>${items.length > 1 ? `<button type="button" class="car-nav prev" data-car-go="-1" aria-label="이전">‹</button><button type="button" class="car-nav next" data-car-go="1" aria-label="다음">›</button><div class="car-count"><b>1</b> / ${items.length}</div>` : ''}</div>` : '');
+function carSync(track) {
+  const car = track.closest('.car'), n = track.children.length, i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+  const b = car?.querySelector('.car-count b'); if (b) b.textContent = Math.min(n, i + 1);
+  car?.querySelector('.prev')?.toggleAttribute('disabled', i <= 0); car?.querySelector('.next')?.toggleAttribute('disabled', i >= n - 1);
+}
+document.addEventListener('scroll', (e) => { if (e.target.classList?.contains('car-track')) carSync(e.target); }, true);
+document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-car-go]'); if (!b) return; e.preventDefault(); e.stopPropagation(); const t = b.closest('.car').querySelector('.car-track'); t.scrollBy({ left: +b.dataset.carGo * t.clientWidth, behavior: 'smooth' }); }, true);
+document.addEventListener('keydown', (e) => { const c = e.target.closest?.('[data-car]'); if (!c || !/^Arrow(Left|Right)$/.test(e.key)) return; const t = c.querySelector('.car-track'); t.scrollBy({ left: (e.key === 'ArrowLeft' ? -1 : 1) * t.clientWidth, behavior: 'smooth' }); });
 async function uploadPhotos(r, list) {
   if (!shared(r)) return list;
   const out = [];
@@ -1992,7 +2002,7 @@ async function fileView(r, f) {
   const m = openModal({ title: esc(f.name), cls: 'fileview', body: `<div class="fv-body"><p class="faint" style="text-align:center;margin:24px 0">불러오는 중…</p></div><div class="row" style="gap:6px"><button type="button" class="btn sm" data-dl disabled>${I('down2', 15)}내려받기</button><span class="faint" style="font-size:12px">${fileKb(f.size || 0)}</span></div>` });
   const box = $('.fv-body', m), dl = $('[data-dl]', m);
   if (f.pages?.length) {
-    box.innerHTML = `<p class="faint" style="font-size:12px;margin:0">${f.total || f.pages.length}쪽${f.total > f.pages.length ? ` · 앞 ${f.pages.length}쪽 미리보기` : ''}</p>${f.pages.map((x, i) => ph(x, `${esc(f.name)} ${i + 1}쪽`, false)).join('')}`;
+    box.innerHTML = `${slides(f.pages.map((x, i) => ph(x, `${esc(f.name)} ${i + 1}쪽`, false)))}${f.total > f.pages.length ? `<p class="faint" style="font-size:12px;margin:0;text-align:center">전체 ${f.total}쪽 중 앞 ${f.pages.length}쪽 미리보기</p>` : ''}`;
     hydratePhotos();
     loadFile(r, f).then((blob) => { const url = URL.createObjectURL(blob); dl.disabled = false; dl.onclick = () => { const a = document.createElement('a'); a.href = url; a.download = f.name; a.click(); }; })
       .catch(() => { dl.replaceWith(Object.assign(document.createElement('span'), { className: 'faint', style: 'font-size:12px', textContent: '원본 파일은 올린 사람 기기에 있어요' })); });
@@ -2004,13 +2014,15 @@ async function fileView(r, f) {
     if (isImg) { box.innerHTML = `<img src="${url}" alt="${esc(f.name)}" style="width:100%;border-radius:12px">`; return; }
     if (!pdfFile) { box.innerHTML = `<div class="fv-none">${I('clip', 28)}<b>${esc(f.name)}</b><p class="faint">이 형식(${esc(fileExt(f))})은 앱에서 바로 볼 수 없어요. 내려받아서 열어 주세요.</p></div>`; return; }
     const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
-    box.innerHTML = `<p class="faint" style="font-size:12px;margin:0 0 6px">${pdf.numPages}쪽</p>`;
-    const w = Math.min(box.clientWidth || 600, 900), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const nShow = Math.min(pdf.numPages, 40);
+    box.innerHTML = slides(Array.from({ length: nShow }, (_, i) => `<div class="pdf-slot" data-pg="${i + 1}"><span class="faint">${i + 1}쪽 불러오는 중…</span></div>`));
+    const w = Math.min(box.clientWidth || 600, 900) - 4, dpr = Math.min(2, window.devicePixelRatio || 1);
     for (let i = 1; i <= Math.min(pdf.numPages, 40); i++) {
       if (!document.body.contains(box)) return; // 창을 닫으면 멈춰요
       const page = await pdf.getPage(i), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: (w / v0.width) * dpr });
       const c = document.createElement('canvas'); c.width = v.width; c.height = v.height; c.className = 'fv-page';
-      box.appendChild(c); await page.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
+      await page.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
+      box.querySelector(`.pdf-slot[data-pg="${i}"]`)?.replaceChildren(c);
     }
     if (pdf.numPages > 40) box.insertAdjacentHTML('beforeend', '<p class="faint" style="text-align:center">40쪽까지 보여드려요. 나머지는 내려받아 주세요.</p>');
   } catch (e) { box.innerHTML = `<div class="fv-none">${I('clip', 28)}<p class="faint">${esc(e.message || '파일을 열지 못했어요')}</p></div>`; }
@@ -2054,7 +2066,7 @@ function docView(r, d) {
       ${d.url && safeUrl(d.url) ? `<a class="btn pri doc-link" href="${esc(safeUrl(d.url))}" target="_blank" rel="noopener">${I('ext', 16)}링크 열기<span class="faint ellip1">${esc(new URL(safeUrl(d.url)).hostname)}</span></a>` : ''}
       ${d.note ? `<p class="doc-note" style="margin:0;white-space:pre-wrap">${linkify(d.note)}</p>` : ''}
       ${(d.files || []).length ? `<div class="doc-files">${d.files.map((x, i) => `<button type="button" class="doc-file" data-fi="${i}">${I('clip', 18)}<span class="grow ellip1">${esc(x.name)}</span><span class="faint" style="font-size:12px">${esc(fileExt(x))} · ${fileKb(x.size || 0)}</span>${I('ext', 15)}</button>`).join('')}</div>` : ''}
-      ${(d.photos || []).length ? `<div class="doc-full">${d.photos.map((x) => ph(x, esc(d.title))).join('')}</div>` : (d.files || []).length ? '' : '<p class="faint" style="margin:0">첨부한 사진·파일이 없어요</p>'}
+      ${(d.photos || []).length ? slides(d.photos.map((x) => ph(x, esc(d.title)))) : (d.files || []).length ? '' : '<p class="faint" style="margin:0">첨부한 사진·파일이 없어요</p>'}
       <button type="button" class="btn sm ghost danger" data-del style="align-self:flex-start">${I('trash', 15)}삭제</button>`,
   });
   hydratePhotos();
