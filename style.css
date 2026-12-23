@@ -949,3 +949,28 @@ html.modal-open,html.modal-open body,html.lb-open,html.lb-open body{overflow:hid
 /* 오프라인 안내: 저장된 내용으로 보는 중 */
 html.is-offline body::before{content:'오프라인 · 저장된 내용으로 보는 중';white-space:nowrap;position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:1150;max-width:calc(100vw - 24px);padding:5px 12px;border-radius:99px;background:var(--ink);color:var(--on-ink);font-size:12px;opacity:.92;font-weight:600;box-shadow:0 6px 18px rgba(0,0,0,.18);text-align:center;pointer-events:none}
 @media (max-width:1180px){html.is-offline body::before{bottom:calc(var(--bnav) + env(safe-area-inset-bottom) + 10px)}}
+
+/* 지도: 내 위치 */
+.map-me{position:absolute;top:10px;right:10px;z-index:1000;width:40px;height:40px;padding:0;border:0;border-radius:12px;background:var(--surface);color:var(--muted);box-shadow:0 2px 10px rgba(0,0,0,.18);display:grid;place-items:center;cursor:pointer}
+.map-me.on{color:#3b82f6}
+.map-me.busy .i{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.me-dot{display:block;width:16px;height:16px;border-radius:50%;background:#3b82f6;border:3px solid #fff;box-shadow:0 0 0 0 rgba(59,130,246,.5),0 1px 4px rgba(0,0,0,.3);animation:mePulse 2s infinite;box-sizing:border-box}
+@keyframes mePulse{0%{box-shadow:0 0 0 0 rgba(59,130,246,.45),0 1px 4px rgba(0,0,0,.3)}70%{box-shadow:0 0 0 14px rgba(59,130,246,0),0 1px 4px rgba(0,0,0,.3)}100%{box-shadow:0 0 0 0 rgba(59,130,246,0),0 1px 4px rgba(0,0,0,.3)}}
+/* 보류 */
+.held{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,#f2a100 10%,var(--surface));color:color-mix(in srgb,#f2a100 70%,var(--text));font-size:12.5px;font-weight:700}
+.held-p{border:1px dashed color-mix(in srgb,#f2a100 60%,var(--line));background:var(--surface);border-radius:99px;padding:3px 10px;font:inherit;font-size:12.5px;font-weight:600;color:var(--text);cursor:pointer;text-decoration:line-through;text-decoration-color:color-mix(in srgb,#f2a100 60%,transparent)}
+.held-p b{text-decoration:none;display:inline-block;color:#c98400}
+.held-p:hover{text-decoration:none;border-style:solid}
+.tag.hold{background:color-mix(in srgb,#f2a100 14%,transparent);color:#a86e00;display:inline-flex;align-items:center;gap:3px}
+.lock-ctrl{display:flex;align-items:center;gap:4px}
+.hold-btn{width:32px;height:32px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--faint);display:grid;place-items:center;cursor:pointer}
+.hold-btn:hover{color:#c98400;border-color:#f2a100}
+/* 지출: 어디서든 추가 + 붙여넣기 */
+.fab-exp{position:fixed;right:18px;bottom:22px;z-index:70;display:inline-flex;align-items:center;gap:6px;height:48px;padding:0 18px 0 15px;border:0;border-radius:99px;background:var(--warm);color:#fff;font:inherit;font-weight:800;font-size:14px;box-shadow:0 8px 22px color-mix(in srgb,var(--warm) 40%,transparent);cursor:pointer}
+.fab-exp:active{transform:scale(.95)}
+@media (max-width:1180px){.fab-exp{bottom:calc(var(--bnav) + env(safe-area-inset-bottom) + 14px);right:14px;height:44px;padding:0 15px 0 13px}}
+html.modal-open .fab-exp{display:none}
+.exp-paste summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px;color:var(--accent)}
+.exp-paste summary::-webkit-details-marker{display:none}
+.exp-list{display:block;margin-top:4px;color:var(--muted)}
