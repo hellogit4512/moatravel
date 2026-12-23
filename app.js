@@ -89,6 +89,7 @@ const ICONS = {
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   ext: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>',
   nav: '<path d="M4 11l16-7-7 16-2-7z"/>',
+  pause: '<path d="M9 5.5v13M15 5.5v13"/>',
   drag: '<circle cx="9" cy="6" r="1" fill="currentColor"/><circle cx="15" cy="6" r="1" fill="currentColor"/><circle cx="9" cy="12" r="1" fill="currentColor"/><circle cx="15" cy="12" r="1" fill="currentColor"/><circle cx="9" cy="18" r="1" fill="currentColor"/><circle cx="15" cy="18" r="1" fill="currentColor"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   user: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
@@ -553,7 +554,25 @@ function createMap(r) {
     focus(id) { this.impl?.focus(id); },
     hl(id, on) { this.impl?.hl(id, on); },
     resize() { this.impl?.resize(); },
-    destroy() { this.impl?.destroy(); this.dead = true; },
+    destroy() { this.impl?.destroy(); this.dead = true; if (this.watch != null) navigator.geolocation?.clearWatch(this.watch); },
+    // 내 위치: 처음 누르면 권한을 묻고, 파란 점을 띄우고 그쪽으로 이동. 켜 둔 사람은 다음부터 자동으로 점이 떠요
+    locate(pan) {
+      if (!navigator.geolocation) return toast('이 기기에서는 위치를 쓸 수 없어요');
+      const btn = this.el.querySelector('.map-me');
+      if (this.me && pan) this.impl?.pan?.(this.me.lat, this.me.lng);
+      if (this.watch != null) return;
+      this.panNext = !!pan; btn?.classList.add('busy');
+      this.watch = navigator.geolocation.watchPosition((pos) => {
+        const c = pos.coords; this.me = { lat: c.latitude, lng: c.longitude, acc: Math.min(c.accuracy || 50, 2000) };
+        this.impl?.me?.(this.me); btn?.classList.remove('busy'); btn?.classList.add('on');
+        if (this.panNext) { this.impl?.pan?.(this.me.lat, this.me.lng); this.panNext = false; }
+        if (!S.locOn) { S.locOn = 1; save(); }
+      }, (err) => {
+        btn?.classList.remove('busy', 'on'); navigator.geolocation.clearWatch(this.watch); this.watch = null;
+        if (err.code === 1) { if (S.locOn) { S.locOn = 0; save(); } if (pan) toast('위치 권한을 허용해야 내 위치가 보여요 (브라우저 설정 → 위치)'); }
+        else if (pan) toast('내 위치를 찾지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+      }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 });
+    },
   };
   const onPick = (id) => pickOnMap(id);
   sdk(want).then((ok) => {
@@ -561,16 +580,21 @@ function createMap(r) {
     ctl.kind = ok ? want : 'osm';
     ctl.impl = (ok ? (want === 'kakao' ? kakaoImpl : googleImpl) : osmImpl)(el, onPick);
     requestAnimationFrame(() => { if (ctl.dead) return; ctl.impl.draw(ctl.r, true, ctl.day); if (ctl.sel) { ctl.impl.hl(ctl.sel, true); ctl.impl.focus(ctl.sel); } });
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'map-me'; b.title = '내 위치'; b.setAttribute('aria-label', '내 위치 보기'); b.innerHTML = I('nav', 18, 2.2);
+    b.addEventListener('click', (e) => { e.stopPropagation(); ctl.locate(true); }); el.appendChild(b);
+    if (S.locOn) ctl.locate(false);
     $('.map-src')?.replaceChildren(document.createTextNode(PNAME[ctl.kind]));
   });
   return ctl;
 }
 function osmImpl(el, onPick) {
-  if (!window.L) return { draw() {}, focus() {}, hl() {}, resize() {}, destroy() {} };
+  if (!window.L) return { draw() {}, focus() {}, hl() {}, resize() {}, destroy() {}, me() {}, pan() {} };
   const m = L.map(el, { scrollWheelZoom: true, zoomControl: true, attributionControl: true });
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
-  let layer = L.layerGroup().addTo(m), mk = {};
+  let layer = L.layerGroup().addTo(m), mk = {}, meMk = null, meC = null;
   return {
+    me(p) { const ll = [p.lat, p.lng]; if (!meMk) { meC = L.circle(ll, { radius: p.acc, color: '#3b82f6', weight: 1, fillOpacity: 0.12, interactive: false }).addTo(m); meMk = L.marker(ll, { icon: L.divIcon({ className: '', html: '<span class="me-dot"></span>', iconSize: [18, 18], iconAnchor: [9, 9] }), zIndexOffset: 3000, interactive: false }).addTo(m); } else { meMk.setLatLng(ll); meC.setLatLng(ll).setRadius(p.acc); } },
+    pan(lat, lng) { m.flyTo([lat, lng], Math.max(m.getZoom(), 15), { duration: 0.6 }); },
     draw(r, fit, day) {
       layer.clearLayers(); mk = {};
       const pd = pinData(r, day);
@@ -592,8 +616,10 @@ function kakaoImpl(el, onPick) {
   const K = kakao.maps;
   const m = new K.Map(el, { center: new K.LatLng(33.38, 126.55), level: 9 });
   m.addControl(new K.ZoomControl(), K.ControlPosition.RIGHT);
-  let objs = [], mk = {};
+  let objs = [], mk = {}, meO = null;
   return {
+    me(p) { const pos = new K.LatLng(p.lat, p.lng); if (!meO) { const c = document.createElement('span'); c.className = 'me-dot'; meO = new K.CustomOverlay({ map: m, position: pos, content: c, zIndex: 30, xAnchor: 0.5, yAnchor: 0.5 }); } else meO.setPosition(pos); },
+    pan(lat, lng) { if (m.getLevel() > 4) m.setLevel(4); m.panTo(new K.LatLng(lat, lng)); },
     draw(r, fit, day) {
       objs.forEach((o) => o.setMap(null)); objs = []; mk = {};
       lines(r, day).forEach((l) => objs.push(new K.Polyline({ map: m, path: l.pts.map((p) => new K.LatLng(p.lat, p.lng)), strokeWeight: 3, strokeColor: l.color, strokeOpacity: 0.8, strokeStyle: 'shortdot' })));
@@ -616,6 +642,7 @@ function googleImpl(el, onPick) {
   const G = google.maps;
   const m = new G.Map(el, { center: { lat: 35.68, lng: 139.76 }, zoom: 10, disableDefaultUI: true, zoomControl: true, clickableIcons: false, gestureHandling: 'greedy' });
   let objs = [], mk = {};
+  let meM = null;
   const icon = (d, big) => ({ path: G.SymbolPath.CIRCLE, scale: (d.dim ? 6 : 11) * (big ? 1.35 : 1), fillColor: d.color, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2 });
   return {
     draw(r, fit, day) {
@@ -633,7 +660,9 @@ function googleImpl(el, onPick) {
     focus(id) { const x = mk[id]; if (x) { m.panTo(x.o.getPosition()); if (m.getZoom() < 14) m.setZoom(14); } },
     hl(id, on) { const x = mk[id]; if (x) { x.o.setIcon(icon(x.d, on)); x.o.setZIndex(on ? 10 : 2); } },
     resize() {},
-    destroy() { objs.forEach((o) => o.setMap(null)); },
+    destroy() { objs.forEach((o) => o.setMap(null)); meM?.setMap(null); },
+    me(p) { const pos = { lat: p.lat, lng: p.lng }; if (!meM) meM = new G.Marker({ map: m, position: pos, clickable: false, zIndex: 99, icon: { path: G.SymbolPath.CIRCLE, scale: 8, fillColor: '#3b82f6', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 3 } }); else meM.setPosition(pos); },
+    pan(lat, lng) { m.panTo({ lat, lng }); if (m.getZoom() < 15) m.setZoom(15); },
   };
 }
 // 장소 추가 창 안의 "지도에서 직접 고르기"
@@ -836,7 +865,7 @@ function render() {
   const y = scrollY, ae = document.activeElement, keep = ae?.matches?.('.sheet-add input,.sheet-add select') ? `.sheet-add [name="${ae.name}"]` : ae?.dataset?.cell !== undefined ? `[data-cell][data-id="${ae.dataset.id}"][data-f="${ae.dataset.f}"]` : null;
   const sx = $('.sheet-wrap')?.scrollLeft;
   const gl = glideSnap(), hs = hscrollSnap();
-  $('#app').innerHTML = `<div class="shell ${r ? 'is-room' : 'is-home'}">${side(rt, r)}<div class="content">${topbar(r)}<main class="main" id="main">${r ? roomPage(r, rt.tab) : home()}</main></div>${r ? bnav(rt.tab, r) : ''}</div>`;
+  $('#app').innerHTML = `<div class="shell ${r ? 'is-room' : 'is-home'}">${side(rt, r)}<div class="content">${topbar(r)}<main class="main" id="main">${r ? roomPage(r, rt.tab) : home()}</main></div>${r ? bnav(rt.tab, r) : ''}${r && ['today', 'places', 'plan', 'docs', 'journal'].includes(rt.tab) ? `<button type="button" class="fab-exp" data-act="add-exp" aria-label="지출 추가" title="지출 추가">${I('wallet', 20, 2)}<span>지출</span></button>` : ''}</div>`;
   document.body.classList.toggle('is-home', !r);
   if (S.mapH) document.documentElement.style.setProperty('--map-h', S.mapH + 'px');
   applyMapW();
@@ -1067,7 +1096,7 @@ function placeCard(r, p) {
   const c = cat(p.cat), by = member(r, p.by), me = meId(r), on = p.hearts.includes(me), open = ui.openCmt[p.id];
   const days = dayCount(r);
   return `<article class="place ${ui.sel === p.id ? 'sel' : ''}" data-act="sel-place" data-id="${p.id}" data-pid="${p.id}" data-s="${esc(`${p.name} ${p.addr || ''} ${p.memo || ''} ${by.name}`.toLowerCase())}">
-    <div class="place-meta">${catIc(c)}<span>${c.n}</span><span>·</span>${av(by, 24)}<span>${esc(by.name)}</span>${p.day ? `<span class="sp"></span>${p.visited ? '<span class="tag">다녀옴</span>' : ''}<span class="tag accent">${p.day}일차${p.time ? ' ' + p.time : ''}</span>` : ''}</div>
+    <div class="place-meta">${catIc(c)}<span>${c.n}</span><span>·</span>${av(by, 24)}<span>${esc(by.name)}</span>${!p.day && p.hold ? `<span class="sp"></span><span class="tag hold">${I('pause', 11, 2.4)}${p.hold.day}일차 보류</span>` : ''}${p.day ? `<span class="sp"></span>${p.visited ? '<span class="tag">다녀옴</span>' : ''}<span class="tag accent">${p.day}일차${p.time ? ' ' + p.time : ''}</span>` : ''}</div>
     <h3 class="place-name">${esc(p.name)}</h3>
     ${p.addr ? `<div class="place-addr">${esc(p.addr)}</div>` : ''}
     ${p.memo ? `<p class="place-memo">${esc(p.memo)}</p>` : ''}
@@ -1192,7 +1221,16 @@ function reorderByTime(r, d) {
   idx.forEach((i, k) => (items[i] = timed[k]));
   items.forEach((p, k) => { p.order = k; p.upd = now(); });
 }
+// 보류: 가려다 당일 못 간 곳. 일정에서 빼되 '몇 일차에서 보류했는지' 기억해 두고, 누르면 그날로 되돌려요
+function holdPlace(r, p) {
+  if (!p?.day) return;
+  const d = p.day, idx = dayItems(r, d).indexOf(p);
+  p.hold = { day: d, at: now() }; placeInDay(r, p, 0); render();
+  toast(`'${p.name}'을(를) 보류했어요`, { label: '되돌리기', fn() { placeInDay(r, p, d, idx); render(); } });
+}
+const heldOn = (r, d) => r.places.filter((p) => !p.day && p.hold?.day === d);
 function placeInDay(r, p, d, index) {
+  if (d) delete p.hold;
   const items = d ? dayItems(r, d).filter((x) => x !== p) : [];
   p.day = d || null;
   if (d) { items.splice(index ?? items.length, 0, p); items.forEach((x, k) => { x.order = k; x.upd = now(); }); }
@@ -1590,9 +1628,10 @@ function planTab(r) {
         <span class="stop-no">${j + 1}</span>
         <div class="grow"><button type="button" class="stop-name" data-act="place-detail" data-id="${p.id}" title="${esc(p.name)}">${catIc(cat(p.cat))}<span class="stop-t">${esc(p.name)}</span>${p.lat ? '' : '<span class="faint" style="font-size:11px;font-weight:500">위치 없음</span>'}</button>
           <div class="stop-sub"><input type="time" value="${p.time || ''}" data-change="time" data-id="${p.id}" aria-label="${esc(p.name)} 시간" ${lock ? 'disabled' : ''}>${p.hearts.length ? `<span class="faint" style="font-size:12px">♥ ${p.hearts.length}</span>` : ''}${p.memo ? `<span class="faint stop-memo">${esc(p.memo)}</span>` : ''}<button class="stop-exp ${placeSpent(r, p.id) ? 'has' : ''}" data-act="add-exp" data-d="${d}" data-pid="${p.id}" title="${esc(p.name)}에서 쓴 돈 기록">${placeSpent(r, p.id) ? won(placeSpent(r, p.id)) : '＋ 지출'}</button></div></div>
-        ${lock ? `<button class="visit ${p.visited ? 'on' : ''}" data-act="visit" data-id="${p.id}" aria-pressed="${!!p.visited}" aria-label="${esc(p.name)} 다녀왔어요" title="다녀왔어요">${I('check', 15, 2.6)}</button>`
-          : `<div class="stop-ctrl"><button data-act="visit" data-id="${p.id}" aria-label="다녀왔어요 표시" title="다녀왔어요">${I('check', 16)}</button><button data-act="move" data-id="${p.id}" data-dir="-1" aria-label="위로">${I('up', 16)}</button><button data-act="move" data-id="${p.id}" data-dir="1" aria-label="아래로">${I('down', 16)}</button><button data-act="set-day" data-id="${p.id}" data-d="0" aria-label="일정에서 빼기" title="미정으로 빼기">${I('x', 16)}</button></div>`}
+        ${lock ? `<span class="lock-ctrl">${p.visited ? '' : `<button class="hold-btn" data-act="hold" data-id="${p.id}" aria-label="${esc(p.name)} 보류" title="오늘 못 가요 · 보류">${I('pause', 15, 2.2)}</button>`}<button class="visit ${p.visited ? 'on' : ''}" data-act="visit" data-id="${p.id}" aria-pressed="${!!p.visited}" aria-label="${esc(p.name)} 다녀왔어요" title="다녀왔어요">${I('check', 15, 2.6)}</button></span>`
+          : `<div class="stop-ctrl"><button data-act="visit" data-id="${p.id}" aria-label="다녀왔어요 표시" title="다녀왔어요">${I('check', 16)}</button><button data-act="move" data-id="${p.id}" data-dir="-1" aria-label="위로">${I('up', 16)}</button><button data-act="move" data-id="${p.id}" data-dir="1" aria-label="아래로">${I('down', 16)}</button><button data-act="hold" data-id="${p.id}" aria-label="보류" title="오늘 못 가요 · 보류">${I('pause', 16, 2.2)}</button><button data-act="set-day" data-id="${p.id}" data-d="0" aria-label="일정에서 빼기" title="미정으로 빼기">${I('x', 16)}</button></div>`}
       </li>`).join('')}</ol>` : `<div class="day-empty">${lock ? '이 날은 비어 있어요' : '아직 갈 곳이 없어요'}</div>`}
+      ${heldOn(r, d).length ? `<div class="held">${I('pause', 13, 2.2)}<span>보류</span>${heldOn(r, d).map((p) => `<button type="button" class="held-p" data-act="unhold" data-id="${p.id}" title="${d}일차로 되돌리기">${esc(p.name)} <b>↩</b></button>`).join('')}</div>` : ''}
       ${lock ? '' : `<button class="day-add-btn" data-act="pending" data-d="${d}">${I('plus', 15)}${d}일차에 장소 넣기</button>`}
     </section>`;
   }).join('')}
@@ -1621,7 +1660,7 @@ function pendingDrawer(r0, day) {
     const list = all.sort((x, y) => y.hearts.length - x.hearts.length || y.at - x.at).filter((p) => !q || `${p.name} ${p.addr || ''} ${p.memo || ''}`.toLowerCase().includes(q));
     $('.pend-count', f).textContent = all.length;
     $$('[data-dd]', f).forEach((b) => b.classList.toggle('on', +b.dataset.dd === ui.drawDay));
-    $('.pend-list', f).innerHTML = list.length ? list.map((p) => `<div class="pend-item"><button type="button" class="grow pend-name" data-pd="${p.id}">${catIc(cat(p.cat))}<b>${esc(p.name)}</b>${p.hearts.length ? `<span class="faint">♥${p.hearts.length}</span>` : ''}${p.addr ? `<span class="faint ellip1 pend-addr">${esc(p.addr)}</span>` : ''}</button>${lock ? '' : `<button type="button" class="btn sm pri" data-pa="${p.id}">${ui.drawDay}일차에 넣기</button>`}</div>`).join('')
+    $('.pend-list', f).innerHTML = list.length ? list.map((p) => `<div class="pend-item"><button type="button" class="grow pend-name" data-pd="${p.id}">${catIc(cat(p.cat))}<b>${esc(p.name)}</b>${p.hold ? `<span class="tag hold">${p.hold.day}일차 보류</span>` : ''}${p.hearts.length ? `<span class="faint">♥${p.hearts.length}</span>` : ''}${p.addr ? `<span class="faint ellip1 pend-addr">${esc(p.addr)}</span>` : ''}</button>${lock ? '' : `<button type="button" class="btn sm pri" data-pa="${p.id}">${ui.drawDay}일차에 넣기</button>`}</div>`).join('')
       : `<p class="faint" style="text-align:center;margin:18px 0">${q ? '찾는 장소가 없어요' : '날짜 미정 장소가 없어요. 모두 일정에 들어갔어요 🎉'}</p>`;
   };
   draw();
@@ -1924,6 +1963,44 @@ function flightModal(r, f, pre = {}) {
     });
   });
 }
+// 카드 결제 문자·알림 붙여넣기 → 금액·가게·날짜 찾기 (앱 안에서만 처리, 밖으로 보내지 않아요)
+const CARD_WORDS = /\[?Web발신\]?|\[[^\]]*\]|(?:KB국민|국민|신한|삼성|현대|롯데|하나|우리|NH농협|농협|BC|비씨|씨티|카카오뱅크|카카오페이|토스|IBK기업|기업|케이뱅크|SC제일)(?:카드|체크|은행|페이)?|해외\s*승인|승인|일시불|할부\s*\d*\s*개?월?|체크|신용|해외|국내|사용|결제|누적.*$|잔액.*$|[가-힣A-Za-z]{2,8}카드|\d{2,4}\*+\d*|[가-힣]\*[가-힣]+님?|님|\(.*?\)/g;
+function parseSpends(text, r) {
+  const T = String(text || '').replace(/\r/g, '');
+  const money = (c) => { // 통화마다: 기호/코드가 앞이나 뒤에 붙은 금액
+    const n = '(\\d[\\d,]*(?:\\.\\d{1,2})?)';
+    return { KRW: new RegExp(`(\\d{1,3}(?:,\\d{3})+|\\d+)\\s*원`, 'g'), JPY: new RegExp(`(?:¥|￥|JPY)\\s?${n}|${n}\\s?(?:엔|円|JPY)`, 'g'), USD: new RegExp(`(?:US\\$|USD|\\$)\\s?${n}|${n}\\s?(?:USD|달러)`, 'g'),
+      EUR: new RegExp(`(?:€|EUR)\\s?${n}|${n}\\s?(?:EUR|유로)`, 'g'), THB: new RegExp(`(?:฿|THB)\\s?${n}|${n}\\s?(?:THB|바트)`, 'g'), TWD: new RegExp(`(?:NT\\$|TWD)\\s?${n}|${n}\\s?TWD`, 'g') }[c];
+  };
+  const catOf = (t) => (/편의점|GS25|CU\b|세븐일레븐|이마트|마트|올리브영|다이소|돈키호테|면세|쇼핑|mart|store|lawson|familymart/i.test(t) ? 'shop'
+    : /카페|커피|스타벅스|투썸|이디야|메가커피|빽다방|cafe|coffee|식당|음식|명가|흑돼지|고기|갈비|횟집|국수|국밥|김밥|분식|치킨|피자|버거|맥도날드|라멘|스시|초밥|우동|돈까스|배달|베이커리|빵/i.test(t) ? 'food'
+    : /택시|카카오T|버스|지하철|철도|코레일|SRT|주유|렌트|렌터카|항공|주차|JR|metro|taxi|교통/i.test(t) ? 'move'
+    : /호텔|모텔|숙박|리조트|펜션|에어비앤비|airbnb|hotel|inn|료칸/i.test(t) ? 'stay'
+    : /입장|티켓|박물관|미술관|투어|체험|ticket|museum/i.test(t) ? 'play' : 'etc');
+  // 문자 한 통씩 나누기: 빈 줄, [Web발신] 앞에서
+  const chunks = T.split(/\n\s*\n|(?=\[Web발신\])/).map((x) => x.trim()).filter(Boolean);
+  const out = [];
+  chunks.forEach((c) => {
+    if (/취소|환불|거절/.test(c)) return; // 취소·환불·거절 문자는 빼요
+    const hits = [];
+    ['KRW', 'JPY', 'USD', 'EUR', 'THB', 'TWD'].forEach((cur) => { const re = money(cur); let m; while ((m = re.exec(c))) {
+      const before = c.slice(Math.max(0, m.index - 8), m.index);
+      if (/누적|잔액|잔여|한도|포인트|적립|월\s*사용/.test(before)) continue;
+      if (cur === 'USD' && /NT$/.test(before)) continue;
+      const v = +String(m[1] || m[2]).replace(/,/g, ''); if (v > 0 && !hits.some((h) => Math.abs(h.i - m.index) < 3)) hits.push({ i: m.index, cur, v });
+    } });
+    if (!hits.length) return;
+    hits.sort((x, y) => x.i - y.i);
+    const h = hits[0]; // 한 통에 결제 한 건 (첫 금액)
+    const dm = c.match(/(?<![\d,])(\d{1,2})[/.월]\s?(\d{1,2})일?(?![\d,])/), tm = c.match(/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)/);
+    let day = 0;
+    if (dm && !undated(r)) { const y = +r.start.slice(0, 4), iso = `${y}-${pad(+dm[1])}-${pad(+dm[2])}`, k = Math.round((new Date(iso) - new Date(r.start)) / 864e5) + 1; if (k >= 1 && k <= dayCount(r)) day = k; }
+    const clean = (l) => l.replace(CARD_WORDS, ' ').replace(/(\d{1,3}(?:,\d{3})+|\d+)\s*원|(?:US\$|\$|€|¥|￥|฿|NT\$|JPY|USD|EUR|THB|TWD)\s?[\d,.]+|[\d,.]+\s?(?:엔|円|JPY|USD|EUR|THB|TWD|달러|유로|바트)|\d{1,2}[/.]\d{1,2}일?|\d{1,2}:\d{2}/g, ' ').replace(/\s+/g, ' ').trim();
+    const title = c.split('\n').map(clean).filter((x) => x.length >= 2 && !/^[\d\s.,]+$/.test(x)).pop() || '카드 결제';
+    out.push({ title: title.slice(0, 40), cur: h.cur, v: h.v, day, time: tm ? `${pad(+tm[1])}:${tm[2]}` : '', cat: catOf(title) });
+  });
+  return out;
+}
 function expModal(r, e, pre = {}) {
   const isNew = !e;
   const curs = Object.keys(r.fx || {}).filter((k) => curOf(k));
@@ -1932,7 +2009,10 @@ function expModal(r, e, pre = {}) {
   const curDay = e.day ?? expDay(r, e), planned = r.places.filter((p) => p.day).sort((a, b) => a.day - b.day || (a.order || 0) - (b.order || 0));
   const form = openModal({
     title: isNew ? '지출 기록' : '지출 수정',
-    body: `<label class="field"><span>금액</span><div class="row amt-row"><input class="amount-input num grow" type="text" name="amount" required inputmode="decimal" autocomplete="off" value="${shown ? Number(shown).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) : ''}" placeholder="0원">${curs.length || ec !== 'KRW' ? `<select name="cur" class="cur-sel" aria-label="통화"><option value="KRW">원</option>${[...new Set([...curs, ...(ec !== 'KRW' ? [ec] : [])])].map((k) => `<option value="${k}" ${ec === k ? 'selected' : ''}>${curOf(k).s} ${curOf(k).n}</option>`).join('')}</select>` : `<button type="button" class="btn sm ghost" data-fx style="flex:none">외화?</button>`}</div></label>
+    body: `${isNew ? `<details class="field exp-paste"><summary>${I('spark', 15)}카드 결제 문자·알림 붙여넣기 <small class="faint">· 금액·가게·날짜를 찾아 채워요</small></summary>
+        <textarea name="paste" placeholder="예: [Web발신] 신한카드 승인 홍*동 12,300원 일시불 12/13 14:23 스타벅스 해운대점" style="min-height:70px;margin-top:8px"></textarea>
+        <div class="row" style="gap:6px;margin-top:6px"><button type="button" class="btn sm" data-x="spend">${I('spark', 15)}자동으로 채우기</button><span class="faint exp-found" style="font-size:12.5px"></span></div></details>` : ''}
+      <label class="field"><span>금액</span><div class="row amt-row"><input class="amount-input num grow" type="text" name="amount" required inputmode="decimal" autocomplete="off" value="${shown ? Number(shown).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) : ''}" placeholder="0원">${curs.length || ec !== 'KRW' ? `<select name="cur" class="cur-sel" aria-label="통화"><option value="KRW">원</option>${[...new Set([...curs, ...(ec !== 'KRW' ? [ec] : [])])].map((k) => `<option value="${k}" ${ec === k ? 'selected' : ''}>${curOf(k).s} ${curOf(k).n}</option>`).join('')}</select>` : `<button type="button" class="btn sm ghost" data-fx style="flex:none">외화?</button>`}</div></label>
       <div class="faint per" style="font-size:13px;margin-top:-8px"></div>
       <label class="field"><span>무엇에 썼나요</span><input type="text" name="title" required maxlength="60" value="${esc(e.title)}" placeholder="예: 흑돼지 저녁"></label>
       <div class="field"><span>분류</span><div class="chips" style="flex-wrap:wrap">${ECATS.map((c) => `<label class="chip ${e.cat === c.k ? 'on' : ''}"><input type="radio" name="cat" value="${c.k}" ${e.cat === c.k ? 'checked' : ''}>${catIc(c)}${c.n}</label>`).join('')}</div></div>
@@ -1964,6 +2044,30 @@ function expModal(r, e, pre = {}) {
   });
   hydratePhotos();
   form.pid.addEventListener('change', () => { const o = form.pid.selectedOptions[0]; if (o?.dataset.d) form.day.value = o.dataset.d; });
+  // 붙여넣기 → 채우기 (여러 건이면 '모두 추가'로 한 번에, 낸 사람은 나 · 나누는 사람은 일행 모두)
+  form.querySelector('[data-x="spend"]')?.addEventListener('click', () => {
+    const found = parseSpends(form.paste.value, r), box = form.querySelector('.exp-found');
+    if (!found.length) { box.textContent = '결제 금액을 찾지 못했어요. "12,300원"처럼 금액이 들어 있는지 확인해 주세요.'; return; }
+    const g = found[0];
+    form.amount.value = g.v.toLocaleString('ko-KR', { maximumFractionDigits: 2 }); form.title.value = g.title;
+    if (form.cur) { const o = [...form.cur.options].find((x) => x.value === g.cur); if (o) form.cur.value = g.cur; }
+    const rb = form.querySelector(`input[name=cat][value=${g.cat}]`); if (rb) { rb.checked = true; rb.dispatchEvent(new Event('change', { bubbles: true })); }
+    if (g.day) form.day.value = String(g.day);
+    amt.dispatchEvent(new Event('input', { bubbles: true }));
+    const label = (x) => `${esc(x.title)} ${x.cur === 'KRW' ? won(x.v) : fmtCur(x.cur, x.v)}`;
+    const noRate = found.filter((x) => x.cur !== 'KRW' && !r.fx?.[x.cur]);
+    box.innerHTML = found.length > 1 ? `${found.length}건 찾았어요 <button type="button" class="btn sm pri" data-x="spendall">모두 추가</button><span class="exp-list">${found.map(label).join(' · ')}</span>${noRate.length ? `<br>환율을 정하지 않은 외화 ${noRate.length}건은 빼고 넣어요` : ''}`
+      : `${label(g)}을(를) 채웠어요${g.cur !== 'KRW' && !form.cur ? ' · 외화는 환율을 먼저 정해 주세요' : ''}`;
+    box.querySelector('[data-x="spendall"]')?.addEventListener('click', () => {
+      const r1 = room() || r, me = meId(r1), all = r1.members.map((m) => m.id), t = now(); let n = 0;
+      found.forEach((x) => {
+        const rate = x.cur === 'KRW' ? 1 : r1.fx?.[x.cur]; if (!rate) return;
+        const ne = { id: uid(), title: x.title, amount: Math.round(x.v * rate), cat: x.cat, payer: me, split: all, day: x.day, pid: '', cur: x.cur, orig: x.cur === 'KRW' ? 0 : x.v, rate: x.cur === 'KRW' ? 0 : rate, photos: [], at: t + n };
+        r1.expenses.push(ne); touch(r1, ne); n++;
+      });
+      closeModal(); render(); toast(`지출 ${n}건을 넣었어요`);
+    });
+  });
   const amt = form.amount, per = $('.per', form);
   const upd = () => {
     const c = form.cur?.value || 'KRW', raw = +amt.value.replace(/[^\d.]/g, ''), rate = c === 'KRW' ? 1 : r.fx?.[c];
@@ -2855,6 +2959,8 @@ document.addEventListener('click', (ev) => {
       const nx = p.day && dayItems(r, p.day).find((x) => !x.visited);
       toast(nx ? `다녀왔어요 · 다음은 '${nx.name}'` : `'${p.name}' 다녀왔어요`, { label: '되돌리기', fn() { p.visited = false; touch(r, p); render(); } });
     },
+    hold: () => { ev.stopPropagation(); holdPlace(r, P(el.dataset.id)); },
+    unhold: () => { ev.stopPropagation(); const p = P(el.dataset.id); if (!p?.hold) return; const d = p.hold.day; placeInDay(r, p, d); render(); toast(`'${p.name}'을(를) ${d}일차로 되돌렸어요`); },
     'set-day': () => { if (locked(r)) return; const p = P(el.dataset.id), d = +el.dataset.d || 0; placeInDay(r, p, d); render(); if (d) toast(`${d}일차에 넣었어요`); },
     move: () => {
       if (locked(r)) return;
